@@ -8,6 +8,10 @@ Eardrop records your microphone and the meeting's system audio as two tracks,
 transcribes them on-device, labels the speakers, and writes the note and summary
 after you stop.
 
+![Eardrop home](docs/screenshots/home.png)
+
+![Speaker-labelled transcript](docs/screenshots/transcript.png)
+
 ## What is different from Humla
 
 - **Wrayth design** — near-black circuit ground, red signal accent, Chakra Petch
