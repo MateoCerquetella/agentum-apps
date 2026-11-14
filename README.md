@@ -25,6 +25,13 @@ after you stop.
 - **Eardrop identity** — product name, bundle id `so.eardrop.app`, deep links,
   icons and window titles.
 
+## Share transcripts
+
+`scripts/share-transcripts/` exports every note to `~/Eardrop/transcripts` and
+serves it as a password-protected read-only web page through a Cloudflare
+tunnel. The same folder can be synced into iCloud Drive on a Mac. See
+[scripts/share-transcripts/README.md](scripts/share-transcripts/README.md).
+
 ## Build
 
 ### Linux
