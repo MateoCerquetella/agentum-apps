@@ -13,7 +13,7 @@ function settings(webhook: boolean) {
 
 function renderRows(webhook: boolean, handlers: Parameters<typeof mockTauri>[0] = {}) {
   const update = vi.fn();
-  mockTauri({ mcp_server_path: () => "/Applications/Humla.app/Contents/MacOS/humla-mcp", ...handlers });
+  mockTauri({ mcp_server_path: () => "/Applications/Eardrop.app/Contents/MacOS/eardrop-mcp", ...handlers });
   render(<IntegrationsSection s={settings(webhook)} update={update} />);
   return { update };
 }

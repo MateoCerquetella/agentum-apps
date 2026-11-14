@@ -1,9 +1,9 @@
 //! Finding the Copilot CLI, and downloading it when there is none. npm installs
 //! `copilot` as a Node loader around a native binary in a per-platform package;
-//! Humla runs that binary directly, so `node` is never needed. A Finder-
+//! Eardrop runs that binary directly, so `node` is never needed. A Finder-
 //! launched app sees only `/usr/bin:/bin:/usr/sbin:/sbin`, so the user's own
 //! install is looked for in the usual roots and then on the login shell's PATH.
-//! When none turns up, Humla downloads the version the SDK was built against,
+//! When none turns up, Eardrop downloads the version the SDK was built against,
 //! checks it against a pinned sha512 and GitHub's code signature, and keeps it
 //! under Application Support.
 
@@ -43,7 +43,7 @@ fn npm_arch(arch: &str) -> &str {
     }
 }
 
-/// Where Humla keeps a CLI it downloaded.
+/// Where Eardrop keeps a CLI it downloaded.
 pub fn managed_path(app_data: &Path) -> PathBuf {
     app_data.join("copilot").join(VERSION).join("copilot")
 }
@@ -75,7 +75,7 @@ impl LoginShell {
 }
 
 /// Every place the CLI may be, in the order they are tried: an explicit
-/// `COPILOT_CLI_PATH`, Humla's own download, the usual install roots, then the
+/// `COPILOT_CLI_PATH`, Eardrop's own download, the usual install roots, then the
 /// login shell's PATH and npm prefix. A download comes before the user's own
 /// install because its version is the one the SDK speaks.
 pub fn candidates(

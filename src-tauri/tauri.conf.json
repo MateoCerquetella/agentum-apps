@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Humla",
-  "version": "0.75.0",
-  "identifier": "no.humla.app",
+  "productName": "Eardrop",
+  "version": "0.1.0",
+  "identifier": "so.eardrop.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Humla",
+        "title": "Eardrop",
         "width": 1100,
         "height": 760,
         "minWidth": 720,
@@ -20,14 +20,19 @@
         "visible": false,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 18, "y": 24 }
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 24
+        }
       }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost blob: data:; media-src 'self' asset: http://asset.localhost; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/recordings/**"]
+        "scope": [
+          "$APPDATA/recordings/**"
+        ]
       }
     },
     "macOSPrivateApi": true
@@ -35,21 +40,33 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
-    "targets": ["app", "dmg"],
-    "icon": ["icons/icon.png"],
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/icon.png"
+    ],
     "macOS": {
       "minimumSystemVersion": "13.0",
-      "entitlements": "entitlements.plist",
-      "signingIdentity": "Developer ID Application: MICHAEL MEHLUM WILHELMSEN (NBUP88JQ35)"
+      "entitlements": "entitlements.plist"
     },
-    "externalBin": ["binaries/audio-capture", "binaries/speaker-diarize", "binaries/humla-mcp"],
+    "externalBin": [
+      "binaries/audio-capture",
+      "binaries/speaker-diarize",
+      "binaries/eardrop-mcp"
+    ],
     "resources": {
       "resources/default.metallib": "default.metallib"
     }
   },
   "plugins": {
     "deep-link": {
-      "desktop": { "schemes": ["humla"] }
+      "desktop": {
+        "schemes": [
+          "eardrop"
+        ]
+      }
     },
     "updater": {
       "endpoints": [

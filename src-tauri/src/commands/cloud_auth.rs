@@ -1,4 +1,4 @@
-//! Signing in to Humla Cloud, and staying signed in.
+//! Signing in to Eardrop Cloud, and staying signed in.
 //!
 //! One session per process, kept across launches: its token lives in the
 //! Keychain beside the email and is renewed with `auth-refresh`. The password
@@ -914,7 +914,7 @@ pub(crate) fn recovery_codes_file(codes: &[String]) -> Result<String, String> {
         return Err("Those aren't recovery codes.".into());
     }
     Ok(format!(
-        "Humla recovery codes\n\nEach code signs you in once, when you can't use your \
+        "Eardrop recovery codes\n\nEach code signs you in once, when you can't use your \
          authenticator app.\n\n{}\n",
         codes.join("\n")
     ))
@@ -1237,7 +1237,7 @@ mod tests {
     #[test]
     fn recovery_codes_are_saved_as_a_note_with_the_codes_and_nothing_else() {
         let file = recovery_codes_file(&["ABCDE-12345".into(), "FGHIJ-67890".into()]).unwrap();
-        assert!(file.starts_with("Humla recovery codes\n"));
+        assert!(file.starts_with("Eardrop recovery codes\n"));
         assert!(file.ends_with("\nABCDE-12345\nFGHIJ-67890\n"));
         assert!(recovery_codes_file(&["#!/bin/sh".into()]).is_err());
         assert!(recovery_codes_file(&[]).is_err());
@@ -1247,7 +1247,7 @@ mod tests {
     /// row is seven dark modules — a known answer that the encoder didn't write.
     #[test]
     fn the_setup_qr_code_is_a_path_of_its_dark_modules() {
-        let qr = qr_code("otpauth://totp/Humla:m%40example.no?secret=JBSWY3DPEHPK3PXP&issuer=Humla")
+        let qr = qr_code("otpauth://totp/Eardrop:m%40example.no?secret=JBSWY3DPEHPK3PXP&issuer=Eardrop")
             .expect("fits in a QR code");
         assert!(qr.size >= 21 && (qr.size - 17) % 4 == 0, "a valid version's size: {}", qr.size);
         assert!(qr.path.starts_with("M0 0h7v1h-7z"), "{}", &qr.path[..40.min(qr.path.len())]);

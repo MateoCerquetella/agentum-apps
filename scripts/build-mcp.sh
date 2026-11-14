@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build the `humla-mcp` stdio MCP server (#172) and place it where Tauri expects,
-# so it ships inside the bundle at Humla.app/Contents/MacOS/humla-mcp.
+# Build the `eardrop-mcp` stdio MCP server (#172) and place it where Tauri expects,
+# so it ships inside the bundle at Eardrop.app/Contents/MacOS/eardrop-mcp.
 #
 # Unlike the two Swift sidecars this is a second [[bin]] of the app's own Rust
 # crate, so there is no source-hash skip: cargo already does exactly that, and
@@ -20,9 +20,9 @@ case "$ARCH" in
 esac
 
 mkdir -p src-tauri/binaries
-DEST="src-tauri/binaries/humla-mcp-$TRIPLE"
+DEST="src-tauri/binaries/eardrop-mcp-$TRIPLE"
 
-# Chicken-and-egg: `humla-mcp` is declared in tauri.conf.json's externalBin, and
+# Chicken-and-egg: `eardrop-mcp` is declared in tauri.conf.json's externalBin, and
 # tauri-build's build script fails the crate build when a declared sidecar is
 # missing — including the build that produces this very binary. A zero-byte
 # placeholder gets that first compile through; it is overwritten below, before
@@ -30,7 +30,7 @@ DEST="src-tauri/binaries/humla-mcp-$TRIPLE"
 #
 # The trap is not optional. Without it a failed `cargo build` leaves the empty file
 # behind, and the next `tauri build` happily bundles and SIGNS a zero-byte
-# `Contents/MacOS/humla-mcp` — a shipped server that dies the instant a client
+# `Contents/MacOS/eardrop-mcp` — a shipped server that dies the instant a client
 # spawns it, with a Settings snippet pointing straight at it.
 if [[ ! -f "$DEST" ]]; then
   : > "$DEST"
@@ -39,10 +39,10 @@ fi
 
 (
   cd src-tauri
-  cargo build --release --bin humla-mcp
+  cargo build --release --bin eardrop-mcp
 )
 
-cp src-tauri/target/release/humla-mcp "$DEST"
+cp src-tauri/target/release/eardrop-mcp "$DEST"
 # Past the only failure that could leave a placeholder behind.
 trap - EXIT
 chmod +x "$DEST"
@@ -55,7 +55,7 @@ IDENTITY=$(node -e "
 ")
 
 if [[ -n "$IDENTITY" ]] && security find-identity -v -p codesigning | grep -qF "$IDENTITY"; then
-  echo "signing humla-mcp with: $IDENTITY"
+  echo "signing eardrop-mcp with: $IDENTITY"
   codesign --force --options runtime --sign "$IDENTITY" --timestamp "$DEST"
 else
   echo "warning: Developer ID identity not in Keychain, falling back to ad-hoc signing"

@@ -1,6 +1,6 @@
 //! Anonymous onboarding counters.
 //!
-//! Answers one question and no more: how many people get Humla running, and how many
+//! Answers one question and no more: how many people get Eardrop running, and how many
 //! get through setup rather than abandoning it. Onboarding completion is invisible
 //! from outside the app — unlike "wrote a first note", which is already derivable
 //! server-side — so it is the one thing that has to be reported.
@@ -15,7 +15,7 @@
 //! TWO GATES, both required, and both fail CLOSED:
 //!   1. `telemetry_enabled` must be exactly "true". **Unset means no.** That is what
 //!      grandfathers every install made before this existed: those users were told
-//!      Humla sends nothing, they never see the setup wizard again, and so they are
+//!      Eardrop sends nothing, they never see the setup wizard again, and so they are
 //!      never enrolled unless they switch it on themselves in Settings.
 //!   2. The event must not already be marked sent (`telemetry_sent_<event>`), so each
 //!      milestone counts at most once per install. That client-side dedupe is what
@@ -35,8 +35,8 @@ use crate::db;
 use crate::AppState;
 use tauri::Manager;
 
-/// Humla's own server, deliberately NOT the configured sync base. The question is
-/// "how many people use Humla", which is a property of the app, not of whichever
+/// Eardrop's own server, deliberately NOT the configured sync base. The question is
+/// "how many people use Eardrop", which is a property of the app, not of whichever
 /// sync server a self-hoster happens to point at — and a self-hosted PocketBase has
 /// no telemetry endpoint to receive it.
 const TELEMETRY_BASE: &str = "https://sync.humla.team";

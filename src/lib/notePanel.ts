@@ -10,8 +10,8 @@ export const PANEL_FLOOR = 260;
 export const PANEL_MAX = 720;
 export const PANEL_DEFAULT_WIDTH = 440;
 
-const OPEN_KEY = "humla.panelOpen";
-const WIDTH_KEY = "humla.panelWidth";
+const OPEN_KEY = "eardrop.panelOpen";
+const WIDTH_KEY = "eardrop.panelWidth";
 
 /** Open unless the user last closed it. */
 export function resolveStoredPanelOpen(raw: string | null): boolean {

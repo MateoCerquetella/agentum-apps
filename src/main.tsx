@@ -18,6 +18,12 @@ import "@fontsource/hanken-grotesk/600.css";
 import "@fontsource/hanken-grotesk/700.css";
 // DM Mono (`graphite`, commands only).
 import "@fontsource/dm-mono/400.css";
+// Wrayth display + data faces, self-hosted like the rest.
+import "@fontsource/chakra-petch/400.css";
+import "@fontsource/chakra-petch/500.css";
+import "@fontsource/chakra-petch/600.css";
+import "@fontsource/chakra-petch/700.css";
+import "@fontsource/jetbrains-mono/400.css";
 // `graphite`'s body face is SF Pro, requested through the system stack rather
 // than bundled — it ships with macOS and cannot be redistributed.
 import "./styles/globals.css";

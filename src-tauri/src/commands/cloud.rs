@@ -1032,7 +1032,7 @@ pub async fn cloud_add_member(
         Ok(v) => v,
         Err(e) if e.contains("404") => {
             return Err(format!(
-                "No Humla account found for {email}. Email invites aren't wired up yet — ask them to sign up first."
+                "No Eardrop account found for {email}. Email invites aren't wired up yet — ask them to sign up first."
             ));
         }
         Err(e) => return Err(e),

@@ -3805,7 +3805,7 @@ fn redact_sidecar_line(line: &str) -> String {
 
 /// The title an import falls back to when the path had no usable stem. Named
 /// because it is not user-owned: `menubar::is_replaceable_title` has to
-/// recognise it as Humla's own, and a second copy of the literal would be a
+/// recognise it as Eardrop's own, and a second copy of the literal would be a
 /// second place for the two to drift apart (#90).
 pub(crate) const IMPORTED_AUDIO_TITLE: &str = "Imported audio";
 
@@ -8412,7 +8412,7 @@ mod diarize_tests {
     #[test]
     fn merge_handles_norwegian_lowercase_continuation() {
         // The unicode lowercase check covers non-ASCII letters; common
-        // Humla case for Norwegian recordings.
+        // Eardrop case for Norwegian recordings.
         let input = "Speaker 1: vi har snakket om\nSpeaker 1: økonomien lenge.";
         assert_eq!(
             merge_run_on_sentences(input),
@@ -9155,7 +9155,7 @@ mod diarize_tests {
         let wav = CancelledMicWav::write(&[3277; 1600]).await.expect("written");
         let path = wav.path().to_path_buf();
         assert!(path.starts_with(std::env::temp_dir()), "{}", path.display());
-        assert!(!path.components().any(|c| c.as_os_str() == "no.humla.app"));
+        assert!(!path.components().any(|c| c.as_os_str() == "so.eardrop.app"));
         assert_eq!(wav::read_i16_mono_16k(&path).await.unwrap(), vec![3277; 1600]);
         let other = CancelledMicWav::write(&[0; 16]).await.unwrap();
         assert_ne!(other.path(), path, "two diarizes never share one file");

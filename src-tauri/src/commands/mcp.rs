@@ -9,9 +9,9 @@
 
 use super::err;
 
-/// Absolute path to the `humla-mcp` executable, resolved next to the running
-/// binary — `Humla.app/Contents/MacOS/humla-mcp` in a bundle, and `target/debug/
-/// humla-mcp` under `tauri dev`, which is what makes the snippet in Settings
+/// Absolute path to the `eardrop-mcp` executable, resolved next to the running
+/// binary — `Eardrop.app/Contents/MacOS/eardrop-mcp` in a bundle, and `target/debug/
+/// eardrop-mcp` under `tauri dev`, which is what makes the snippet in Settings
 /// copyable during development too.
 ///
 /// Returns the path whether or not the file exists. A missing binary is a build
@@ -21,7 +21,7 @@ use super::err;
 pub fn mcp_server_path() -> Result<String, String> {
     let exe = std::env::current_exe().map_err(err)?;
     let dir = exe.parent().ok_or_else(|| "no parent directory".to_string())?;
-    dir.join("humla-mcp")
+    dir.join("eardrop-mcp")
         .to_str()
         .map(str::to_string)
         .ok_or_else(|| "non-utf8 path".to_string())

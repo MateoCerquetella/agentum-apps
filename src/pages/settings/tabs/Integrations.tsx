@@ -13,7 +13,7 @@ import { WebhookRows } from "./Webhook";
 //
 // Off by default and explicitly opt-in — this hands an outside agent the
 // contents of real meetings, so installing an update must never quietly open
-// them. The switch writes `mcp_enabled`, which the `humla-mcp` process reads on
+// them. The switch writes `mcp_enabled`, which the `eardrop-mcp` process reads on
 // every call, so turning it off takes effect on the next tool call rather than
 // at the client's next restart.
 //
@@ -84,7 +84,7 @@ export function IntegrationsSection({
           <Row label="Anything else">
             <p className="text-xs text-[var(--color-text-muted)]">
               Any MCP client that speaks stdio can run this command directly. It
-              works whether or not Humla is open, and reads whichever workspace
+              works whether or not Eardrop is open, and reads whichever workspace
               you're currently in.
             </p>
           </Row>

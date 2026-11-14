@@ -21,7 +21,7 @@ fn base_dir() -> PathBuf {
             std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
         })
         .unwrap_or_else(std::env::temp_dir);
-    data.join("no.humla.app").join("diarization")
+    data.join("so.eardrop.app").join("diarization")
 }
 
 fn fail(message: impl AsRef<str>) -> ! {

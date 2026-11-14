@@ -128,7 +128,7 @@ describe("the ambient team hint", () => {
   });
 });
 
-describe("a humla://new-workspace link", () => {
+describe("a eardrop://new-workspace link", () => {
   beforeEach(() => {
     useDeepLinkStore.setState({ newWorkspace: null });
   });

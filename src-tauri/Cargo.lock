@@ -1152,6 +1152,72 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "eardrop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "block2",
+ "chrono",
+ "cloud-sync",
+ "dirs 5.0.1",
+ "echo-probe",
+ "flate2",
+ "futures-util",
+ "github-copilot-sdk",
+ "keyring",
+ "krilla",
+ "libc",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
+ "parking_lot",
+ "pulldown-cmark",
+ "qrcodegen",
+ "reqwest 0.12.28",
+ "rmcp",
+ "rusqlite",
+ "rustybuzz",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-deep-link",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-notification",
+ "tauri-plugin-process",
+ "tauri-plugin-shell",
+ "tauri-plugin-updater",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "uuid",
+ "whisper-rs",
+]
+
+[[package]]
+name = "eardrop-audio-capture"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "libc",
+ "serde_json",
+]
+
+[[package]]
+name = "eardrop-speaker-diarize"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "echo-probe"
 version = "0.1.0"
 dependencies = [
@@ -2059,72 +2125,6 @@ name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
-
-[[package]]
-name = "humla"
-version = "0.75.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.22.1",
- "block2",
- "chrono",
- "cloud-sync",
- "dirs 5.0.1",
- "echo-probe",
- "flate2",
- "futures-util",
- "github-copilot-sdk",
- "keyring",
- "krilla",
- "libc",
- "objc2",
- "objc2-foundation",
- "objc2-user-notifications",
- "parking_lot",
- "pulldown-cmark",
- "qrcodegen",
- "reqwest 0.12.28",
- "rmcp",
- "rusqlite",
- "rustybuzz",
- "serde",
- "serde_json",
- "sha2",
- "tar",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-deep-link",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-notification",
- "tauri-plugin-process",
- "tauri-plugin-shell",
- "tauri-plugin-updater",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "uuid",
- "whisper-rs",
-]
-
-[[package]]
-name = "humla-audio-capture"
-version = "0.1.0"
-dependencies = [
- "hound",
- "libc",
- "serde_json",
-]
-
-[[package]]
-name = "humla-speaker-diarize"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "hyper"

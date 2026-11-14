@@ -1,4 +1,4 @@
-# Humla on Linux
+# Eardrop on Linux
 
 This branch is a Linux port of the capture pipeline. The React frontend and
 the recording flow are unchanged; what differs is the platform layer behind
@@ -19,11 +19,11 @@ pnpm install
 pnpm build
 scripts/build-linux-sidecars.sh
 cargo build --release --manifest-path src-tauri/Cargo.toml \
-  --features custom-protocol --bin humla
+  --features custom-protocol --bin eardrop
 ```
 
 `scripts/build-linux-sidecars.sh` builds the two Rust sidecars and
-`humla-mcp`, then copies them into `src-tauri/binaries/` with the host triple
+`eardrop-mcp`, then copies them into `src-tauri/binaries/` with the host triple
 suffix Tauri expects. Copy them next to the app binary (without the suffix) or
 run under `tauri dev`, which resolves them from `src-tauri/binaries/`.
 
@@ -47,7 +47,7 @@ device names for tests.
 `crates/speaker-diarize` keeps the Swift sidecar's CLI and JSON contract, so
 `src-tauri/src/diarize.rs` is unchanged. The binary shells out to
 sherpa-onnx in a private Python 3.12 environment under
-`~/.local/share/no.humla.app/diarization`, because an in-process ONNX build is
+`~/.local/share/so.eardrop.app/diarization`, because an in-process ONNX build is
 out of scope for this phase.
 
 ```bash

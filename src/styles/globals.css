@@ -8,6 +8,8 @@
    component. See src/styles/themes/README.md for how to add one. */
 @import "./themes/warm.css";
 @import "./themes/graphite.css";
+@import "./themes/wrayth.css";
+@import "./wrayth.css";
 
 /* The @theme block is Tailwind's utility generator, not the source of truth for
    any value: `font-sans`, `font-code` and `rounded-card` exist as utilities

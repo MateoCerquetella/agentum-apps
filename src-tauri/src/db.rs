@@ -3140,7 +3140,7 @@ pub fn migrate_per_language_v4(conn: &Connection) -> Result<()> {
 }
 
 /// v0.31 grandfathering: mark existing installs so the first-run onboarding
-/// wizard never appears for anyone already using Humla. Writes
+/// wizard never appears for anyone already using Eardrop. Writes
 /// `onboarding_completed = "true"` when the DB looks lived-in.
 ///
 /// Grandfather predicate (either is sufficient):

@@ -7,7 +7,7 @@
    must look pixel-identical to v0.46.
 
    It is also the DEFAULT theme, which is why its selectors carry the
-   `:root:not([data-palette])` fallback — a document that never got the
+   no-attribute fallback — a document that never got the
    attribute (an unrecognised stored value, a test renderer, the first paint
    before hydrate runs) still gets a complete token set instead of an unstyled
    app. No other theme file has that fallback.
@@ -25,8 +25,7 @@
    actions (--color-danger).
    ========================================================================== */
 
-[data-palette="warm"],
-:root:not([data-palette]) {
+[data-palette="warm"] {
   /* --- shape: typeface ------------------------------------------------- */
   --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
@@ -137,8 +136,7 @@
 
 /* --- colour: dark via system ------------------------------------------- */
 @media (prefers-color-scheme: dark) {
-  [data-palette="warm"]:not([data-theme="light"]),
-  :root:not([data-palette]):not([data-theme="light"]) {
+  [data-palette="warm"]:not([data-theme="light"]) {
     --color-canvas: #0e0c08;
     --color-sidebar-bg: #1d1912;
     --color-surface: #2a2418;
@@ -192,8 +190,7 @@
 }
 
 /* --- colour: dark explicit --------------------------------------------- */
-[data-palette="warm"][data-theme="dark"],
-:root:not([data-palette])[data-theme="dark"] {
+[data-palette="warm"][data-theme="dark"] {
   --color-canvas: #0e0c08;
   --color-sidebar-bg: #1d1912;
   --color-surface: #2a2418;

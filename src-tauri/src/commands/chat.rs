@@ -1568,7 +1568,7 @@ pub async fn chat_usage(app: AppHandle) -> Result<Option<chat::cloud::UsageDto>,
 /// 2. The macOS account's full name.
 ///
 /// The OS name matters because it's the ONLY one the local-only majority has:
-/// Humla has no local account, and a cloud display name exists only once you've
+/// Eardrop has no local account, and a cloud display name exists only once you've
 /// signed in. Falling back to it is what keeps "what did I promise?" answerable
 /// for a user who never signs in to anything. A short login name (`msmith`) is
 /// deliberately not used — as a referent it's worse than nothing.

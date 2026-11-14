@@ -305,7 +305,7 @@ pub async fn note_audio_export_info(app: AppHandle, note_id: String) -> Result<V
 /// Save a note's audio to the path chosen in the native save panel. Like
 /// `export_note`, the destination is not constrained to the app data dir.
 ///
-/// This writes no audio Humla keeps: it copies out what `keep_audio` already
+/// This writes no audio Eardrop keeps: it copies out what `keep_audio` already
 /// let this device store, at the user's request, to a place the user chose.
 #[tauri::command]
 pub async fn export_note_audio(app: AppHandle, note_id: String, spec: AudioExportSpec) -> Result<(), String> {

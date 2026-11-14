@@ -342,12 +342,12 @@ pub async fn recheck(app: &AppHandle, engine: Engine) -> Result<()> {
 /// The toast for a run that fell back from `failed` to `used`.
 pub fn fell_back_message(failed: Engine, used: Engine, reason: &str) -> String {
     let recheck = if failed.has_warm_marker() {
-        format!(" Humla is checking {} again in the background.", failed.label())
+        format!(" Eardrop is checking {} again in the background.", failed.label())
     } else {
         String::new()
     };
     format!(
-        "{} failed on this Mac ({reason}), so speakers were identified with {} instead, and will be until Humla restarts.{recheck}",
+        "{} failed on this Mac ({reason}), so speakers were identified with {} instead, and will be until Eardrop restarts.{recheck}",
         failed.label(),
         used.label()
     )
@@ -545,7 +545,7 @@ pub async fn cleanup_full_wav(path: &Path) {
     }
 }
 
-/// Model directories under FluidAudio's `Models` root that Humla no longer
+/// Model directories under FluidAudio's `Models` root that Eardrop no longer
 /// uses — the old streaming diarizer's files and Sortformer's — each with the
 /// flag that removes it once per install.
 const RETIRED_MODEL_DIRS: &[(&str, &[&str])] = &[
@@ -559,7 +559,7 @@ const RETIRED_MODEL_DIRS: &[(&str, &[&str])] = &[
     ("sortformer_models_purged_v1", &["sortformer"]),
 ];
 
-/// FluidAudio's shared model cache, a sibling of Humla's own app-data directory.
+/// FluidAudio's shared model cache, a sibling of Eardrop's own app-data directory.
 fn fluidaudio_models_root(app: &AppHandle) -> Option<PathBuf> {
     let app_data = match app.path().app_data_dir() {
         Ok(p) => p,
@@ -1322,13 +1322,13 @@ mod tests {
         assert_eq!(
             fell_back_message(Engine::Nemotron3, Engine::Community1, "Output backing is not compatible"),
             "Nemotron 3 failed on this Mac (Output backing is not compatible), so speakers were \
-             identified with Community-1 instead, and will be until Humla restarts. Humla is \
+             identified with Community-1 instead, and will be until Eardrop restarts. Eardrop is \
              checking Nemotron 3 again in the background."
         );
         assert_eq!(
             fell_back_message(Engine::Community1, Engine::Nemotron3, "boom"),
             "Community-1 failed on this Mac (boom), so speakers were identified with Nemotron 3 \
-             instead, and will be until Humla restarts."
+             instead, and will be until Eardrop restarts."
         );
     }
 
@@ -1360,18 +1360,18 @@ mod tests {
     fn withdrawing_readiness_removes_every_warm_marker_and_nothing_else() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
-        for marker in [".humla-warm-no.humla.app", ".humla-warm-speaker-diarize-aarch64-apple-darwin"] {
+        for marker in [".humla-warm-so.eardrop.app", ".humla-warm-speaker-diarize-aarch64-apple-darwin"] {
             std::fs::write(dir.join(marker), "v2 monolithic/v2\n").unwrap();
         }
-        std::fs::write(dir.join(".humla-warm-failed-no.humla.app"), "v2 monolithic/v2\nno ANE\n").unwrap();
+        std::fs::write(dir.join(".humla-warm-failed-so.eardrop.app"), "v2 monolithic/v2\nno ANE\n").unwrap();
         std::fs::write(dir.join(".weights-version"), "2\n").unwrap();
         std::fs::create_dir_all(dir.join("monolithic/v2")).unwrap();
 
         withdraw_warm_markers(dir);
 
-        assert!(!dir.join(".humla-warm-no.humla.app").exists());
+        assert!(!dir.join(".humla-warm-so.eardrop.app").exists());
         assert!(!dir.join(".humla-warm-speaker-diarize-aarch64-apple-darwin").exists());
-        assert!(dir.join(".humla-warm-failed-no.humla.app").exists());
+        assert!(dir.join(".humla-warm-failed-so.eardrop.app").exists());
         assert!(dir.join(".weights-version").exists());
         assert!(dir.join("monolithic/v2").exists());
     }

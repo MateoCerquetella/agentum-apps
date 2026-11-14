@@ -1,19 +1,19 @@
 [package]
-name = "humla"
-version = "0.75.0"
-description = "Humla — personal meeting notes that hum along"
-authors = ["Michael Wilhelmsen"]
+name = "eardrop"
+version = "0.1.0"
+description = "Eardrop — personal meeting notes that remember what was said"
+authors = ["Mateo Cerquetella"]
 edition = "2021"
 rust-version = "1.94"
 license = "MIT"
-# The app is THE binary. Required since `humla-mcp` (#172) became a second
+# The app is THE binary. Required since `eardrop-mcp` (#172) became a second
 # `[[bin]]`: `tauri dev` shells out to a bare `cargo run`, which refuses to pick
 # between two binaries and fails the whole dev command with "could not determine
 # which binary to run".
-default-run = "humla"
+default-run = "eardrop"
 
 [lib]
-name = "humla_lib"
+name = "eardrop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 # cloud-sync joins this package's workspace as a sibling member so the live sync

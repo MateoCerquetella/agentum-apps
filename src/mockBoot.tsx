@@ -61,6 +61,12 @@ import "@fontsource/hanken-grotesk/500.css";
 import "@fontsource/hanken-grotesk/600.css";
 import "@fontsource/hanken-grotesk/700.css";
 import "@fontsource/dm-mono/400.css";
+// Wrayth display + data faces, self-hosted like the rest.
+import "@fontsource/chakra-petch/400.css";
+import "@fontsource/chakra-petch/500.css";
+import "@fontsource/chakra-petch/600.css";
+import "@fontsource/chakra-petch/700.css";
+import "@fontsource/jetbrains-mono/400.css";
 import "./styles/globals.css";
 
 type Handler = (args: unknown) => unknown;
@@ -465,7 +471,7 @@ function integrationsCase(enabled: boolean, webhook = false): Scenario {
     wrap: settingsWrap,
     render: () => <IntegrationsHarness mcp={enabled} webhook={webhook} />,
     ipc: {
-      mcp_server_path: () => "/Applications/Humla.app/Contents/MacOS/humla-mcp",
+      mcp_server_path: () => "/Applications/Eardrop.app/Contents/MacOS/eardrop-mcp",
       webhook_get_endpoint: () => ({
         url: "https://hooks.example.com/humla/ingest",
         headers: ["Authorization"],
@@ -1279,7 +1285,7 @@ function capturingLibraryCase(
 
 const MOCK_WORKSPACE = {
   id: "w1",
-  name: "Humla",
+  name: "Eardrop",
   role: "owner" as const,
   plan_status: "active" as const,
 };

@@ -1,0 +1,231 @@
+/* ==========================================================================
+   Theme: wrayth — Eardrop's house design, carried over from Earshot's
+   Wrayth "Circuit" profile.
+
+   Near-black ground, one warm-red accent, cyan for data, hairline frames,
+   sharp corners, uppercase tracked labels, Chakra Petch for display and
+   JetBrains Mono for numbers and code.
+
+   Wrayth is dark-native: every mode renders the same dark values, and the
+   picker labels it "dark". The three blocks are still declared because the
+   contract requires them; there is no light counterpart to drift from.
+   ========================================================================== */
+
+[data-palette="wrayth"],
+:root:not([data-palette]) {
+  /* --- shape: typeface ------------------------------------------------- */
+  --font-sans: "Chakra Petch", "Segoe UI", ui-sans-serif, sans-serif;
+  --font-code: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  /* --- shape: type scale ----------------------------------------------- */
+  --text-title-size: 28px;
+  --text-title-weight: 700;
+  --text-title-line: 1.14;
+  --text-title-tracking: 0.005em;
+  --text-heading-size: 22px;
+  --text-body-size: 15px;
+  --text-body-line: 1.55;
+  --text-body-tracking: 0.005em;
+  --text-ui-size: 12.5px;
+  --text-label-size: 10px;
+  --text-code-size: 12px;
+
+  /* --- shape: icons ----------------------------------------------------- */
+  --icon-size: 15px;
+  --icon-gap: 8px;
+  --icon-btn-size: 30px;
+
+  /* --- shape: controls -------------------------------------------------- */
+  --control-height: 32px;
+  --control-pad-x: 12px;
+  --control-radius: 0px;
+  --control-min-width: 0px;
+
+  /* --- shape: rows + rhythm --------------------------------------------- */
+  --row-height: 30px;
+  --row-height-lg: 58px;
+  --row-gap: 2px;
+  --col-gap: 8px;
+
+  /* --- shape: navigation ------------------------------------------------ */
+  --nav-row-height: 32px;
+  --nav-label-size: 13px;
+  --nav-radius: 0px;
+
+  /* --- shape: bars ------------------------------------------------------ */
+  --bar-height: 36px;
+  --bar-pad-left: 10px;
+  --bar-radius: 0px;
+
+  /* --- shape: badge + switch -------------------------------------------- */
+  --badge-height: 20px;
+  --badge-radius: 0px;
+  --switch-w: 38px;
+  --switch-h: 22px;
+  --switch-thumb: 16px;
+
+  /* --- shape: radii ----------------------------------------------------- */
+  --radius: 0px;
+  --radius-card: 0px;
+
+  /* --- colour: dark (the design) ---------------------------------------- */
+  --color-canvas: #0b0d10;
+  --color-sidebar-bg: #080a0d;
+  --color-surface: #0f1318;
+  --color-surface-2: #0c0f13;
+  --color-surface-raised: #161b21;
+  --color-sidebar-active: #12171d;
+
+  --color-text-display: #e6edf3;
+  --color-text: #c9d1d9;
+  --color-text-muted: #7d8894;
+  --color-text-disabled: #56606b;
+
+  --color-line: #1e252d;
+  --color-line-visible: #2a323c;
+  --color-card-border: #2a323c;
+  --color-pill: transparent;
+  --color-pill-hover: rgba(230, 237, 243, 0.045);
+  --color-input-bg: #0c0f13;
+  --color-shadow: transparent;
+  --color-icon: #7d8894;
+
+  --color-accent: #ff3b45;
+  --color-accent-2: #ff6b73;
+  --color-accent-soft: rgba(255, 59, 69, 0.12);
+  --color-on-accent: #0b0d10;
+  --color-accent-text: #ff8a90;
+
+  --color-record: #ff3b45;
+  --color-danger: #ff5a63;
+
+  --color-interactive: #4fc3c9;
+  --color-success: #7bd88f;
+  --color-warning: #e8e03a;
+  --color-warning-text: #e8e03a;
+  --color-speaker-4: #ff8a90;
+
+  --color-status-warning: #e8e03a;
+  --color-status-danger: #ff8a90;
+
+  --color-badge-bg: var(--color-surface);
+  --color-badge-border: var(--color-line-visible);
+  --color-badge-text: var(--color-text-muted);
+  --color-switch-on: var(--color-accent);
+
+  --color-ink: var(--color-text);
+  --color-ink-muted: var(--color-text-muted);
+
+  --shadow-card: none;
+  color-scheme: dark;
+}
+
+/* --- colour: dark via system ------------------------------------------- */
+@media (prefers-color-scheme: dark) {
+  [data-palette="wrayth"]:not([data-theme="light"]),
+  :root:not([data-palette]):not([data-theme="light"]) {
+    --color-canvas: #0b0d10;
+    --color-sidebar-bg: #080a0d;
+    --color-surface: #0f1318;
+    --color-surface-2: #0c0f13;
+    --color-surface-raised: #161b21;
+    --color-sidebar-active: #12171d;
+
+    --color-text-display: #e6edf3;
+    --color-text: #c9d1d9;
+    --color-text-muted: #7d8894;
+    --color-text-disabled: #56606b;
+
+    --color-line: #1e252d;
+    --color-line-visible: #2a323c;
+    --color-card-border: #2a323c;
+    --color-pill: transparent;
+    --color-pill-hover: rgba(230, 237, 243, 0.045);
+    --color-input-bg: #0c0f13;
+    --color-shadow: transparent;
+    --color-icon: #7d8894;
+
+    --color-accent: #ff3b45;
+    --color-accent-2: #ff6b73;
+    --color-accent-soft: rgba(255, 59, 69, 0.12);
+    --color-on-accent: #0b0d10;
+    --color-accent-text: #ff8a90;
+
+    --color-record: #ff3b45;
+    --color-danger: #ff5a63;
+
+    --color-interactive: #4fc3c9;
+    --color-success: #7bd88f;
+    --color-warning: #e8e03a;
+    --color-warning-text: #e8e03a;
+    --color-speaker-4: #ff8a90;
+
+    --color-status-warning: #e8e03a;
+    --color-status-danger: #ff8a90;
+
+    --color-badge-bg: var(--color-surface);
+    --color-badge-border: var(--color-line-visible);
+    --color-badge-text: var(--color-text-muted);
+    --color-switch-on: var(--color-accent);
+
+    --color-ink: var(--color-text);
+    --color-ink-muted: var(--color-text-muted);
+
+    --shadow-card: none;
+    color-scheme: dark;
+  }
+}
+
+/* --- colour: dark explicit --------------------------------------------- */
+[data-palette="wrayth"][data-theme="dark"],
+:root:not([data-palette])[data-theme="dark"] {
+  --color-canvas: #0b0d10;
+  --color-sidebar-bg: #080a0d;
+  --color-surface: #0f1318;
+  --color-surface-2: #0c0f13;
+  --color-surface-raised: #161b21;
+  --color-sidebar-active: #12171d;
+
+  --color-text-display: #e6edf3;
+  --color-text: #c9d1d9;
+  --color-text-muted: #7d8894;
+  --color-text-disabled: #56606b;
+
+  --color-line: #1e252d;
+  --color-line-visible: #2a323c;
+  --color-card-border: #2a323c;
+  --color-pill: transparent;
+  --color-pill-hover: rgba(230, 237, 243, 0.045);
+  --color-input-bg: #0c0f13;
+  --color-shadow: transparent;
+  --color-icon: #7d8894;
+
+  --color-accent: #ff3b45;
+  --color-accent-2: #ff6b73;
+  --color-accent-soft: rgba(255, 59, 69, 0.12);
+  --color-on-accent: #0b0d10;
+  --color-accent-text: #ff8a90;
+
+  --color-record: #ff3b45;
+  --color-danger: #ff5a63;
+
+  --color-interactive: #4fc3c9;
+  --color-success: #7bd88f;
+  --color-warning: #e8e03a;
+  --color-warning-text: #e8e03a;
+  --color-speaker-4: #ff8a90;
+
+  --color-status-warning: #e8e03a;
+  --color-status-danger: #ff8a90;
+
+  --color-badge-bg: var(--color-surface);
+  --color-badge-border: var(--color-line-visible);
+  --color-badge-text: var(--color-text-muted);
+  --color-switch-on: var(--color-accent);
+
+  --color-ink: var(--color-text);
+  --color-ink-muted: var(--color-text-muted);
+
+  --shadow-card: none;
+  color-scheme: dark;
+}

@@ -10,9 +10,9 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SyncStatus } from "./ipc";
 
 /**
- * The hosted Humla Cloud endpoint — the one-click "Use Humla Cloud" button in
+ * The hosted Eardrop Cloud endpoint — the one-click "Use Eardrop Cloud" button in
  * Account points here so downloaders don't have to know a URL. Set this to your
- * deployed server's address once Humla Cloud is live.
+ * deployed server's address once Eardrop Cloud is live.
  */
 export const HUMLA_CLOUD_URL = "https://sync.humla.team";
 
@@ -170,7 +170,7 @@ export type CheckoutSource =
    *  question a hint raises is whether it produces trials or just noise. */
   | "team_hint_switcher"
   | "team_hint_export"
-  /** A `humla://new-workspace?source=…` link from an email or the website. */
+  /** A `eardrop://new-workspace?source=…` link from an email or the website. */
   | "email"
   | "web";
 

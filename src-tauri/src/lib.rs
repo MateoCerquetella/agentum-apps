@@ -27,7 +27,7 @@ mod custom_endpoint;
 mod chat;
 mod embed;
 mod import_date;
-// Public so the `humla-mcp` binary (#172) can drive it. Everything below it —
+// Public so the `eardrop-mcp` binary (#172) can drive it. Everything below it —
 // `db`, `html_text` — stays private to the crate.
 pub mod mcp;
 pub mod sync;
@@ -130,7 +130,7 @@ where
         // argument is how `menubar::present_at_launch` recognises the launch.
         .plugin(
             tauri_plugin_autostart::Builder::new()
-                .app_name("no.humla.app")
+                .app_name("so.eardrop.app")
                 .arg(menubar::LOGIN_LAUNCH_ARG)
                 .build(),
         )
@@ -234,7 +234,7 @@ where
                     let _ = app.emit("menu://check-for-updates", ());
                 }
             });
-            // Diarization models Humla no longer uses, removed once per install.
+            // Diarization models Eardrop no longer uses, removed once per install.
             {
                 let state: tauri::State<AppState> = app.state();
                 let conn = state.db.lock();
@@ -289,7 +289,7 @@ where
             // v0.31 — grandfather existing installs past the new first-run
             // onboarding wizard. Marks `onboarding_completed=true` when the DB
             // has notes or a local Whisper model is present on disk, so nobody
-            // already using Humla ever sees the wizard. Deliberately does NOT
+            // already using Eardrop ever sees the wizard. Deliberately does NOT
             // read the Keychain (a startup Keychain read can trigger a macOS
             // prompt). Idempotent via the presence of the setting.
             {
@@ -327,7 +327,7 @@ where
             notifications::install(app.handle());
             // Tray + global hotkey. Last in setup so a failure here can't stop
             // the app from coming up — the menu bar is an extra surface, not a
-            // precondition for using Humla.
+            // precondition for using Eardrop.
             let tray_installed = match menubar::install(app.handle()) {
                 Ok(()) => true,
                 Err(e) => {
@@ -533,7 +533,7 @@ where
             if let tauri::RunEvent::Exit = event {
                 unsafe { libc::_exit(0) };
             }
-            // Clicking Humla in Finder / Spotlight while it sits hidden in the
+            // Clicking Eardrop in Finder / Spotlight while it sits hidden in the
             // menu bar reaches us as a reopen, not a second launch. Without
             // this the app looks dead: LaunchServices activates the running
             // process, which has no window and (as an accessory) no Dock icon
@@ -586,7 +586,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .config()
         .product_name
         .clone()
-        .unwrap_or_else(|| "Humla".to_string());
+        .unwrap_or_else(|| "Eardrop".to_string());
 
     let about = PredefinedMenuItem::about(app, None, None)?;
     let check_for_updates = MenuItem::with_id(

@@ -28,7 +28,7 @@ export const PALETTE_REGISTRY = [
   {
     id: "warm",
     label: "Warm",
-    description: "Humla's own: cream paper, Hanken Grotesk, gold accent.",
+    description: "Eardrop's own: cream paper, Hanken Grotesk, gold accent.",
     mode: "light",
   },
   {
@@ -36,6 +36,12 @@ export const PALETTE_REGISTRY = [
     label: "Graphite",
     description: "SF Pro on white, DM Mono commands, compact ink chrome.",
     mode: "light",
+  },
+  {
+    id: "wrayth",
+    label: "Wrayth",
+    description: "Eardrop's own: near-black circuit, red signal, Chakra Petch.",
+    mode: "dark",
   },
 ] as const satisfies readonly PaletteDef[];
 
@@ -45,7 +51,7 @@ export type Palette = (typeof PALETTE_REGISTRY)[number]["id"];
 // `data-palette` at all, so a stored value we don't recognise (an older build's
 // "nothing", a hand-edited settings row) degrades to this design rather than to
 // an unstyled app.
-export const DEFAULT_PALETTE: Palette = "warm";
+export const DEFAULT_PALETTE: Palette = "wrayth";
 
 export function isPalette(value: unknown): value is Palette {
   return PALETTE_REGISTRY.some((p) => p.id === value);
@@ -69,7 +75,7 @@ function apply(palette: Palette) {
   }
 }
 
-const CACHE_KEY = "humla.palette";
+const CACHE_KEY = "eardrop.palette";
 
 // Called from main.tsx BEFORE the first render. Without it every non-default
 // design flashes `warm` on launch: the settings read is async, so the first
