@@ -27,7 +27,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # also what the app's echo pass runs; its CLI is built only when asked
 # for: `cargo run --release -p echo-probe -- …`.
 [workspace]
-members = ["crates/cloud-sync", "crates/echo-probe"]
+members = ["crates/cloud-sync", "crates/echo-probe", "crates/audio-capture", "crates/speaker-diarize"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -41,7 +41,7 @@ tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 reqwest = { version = "0.12", features = ["json", "multipart", "rustls-tls", "stream"], default-features = false }
 futures-util = "0.3"
-whisper-rs = { version = "0.16", features = ["metal", "raw-api"] }
+whisper-rs = { version = "0.16", features = ["raw-api"] }
 # Local LLM inference is delegated to whichever OpenAI-compatible HTTP server
 # the user runs (Ollama, LM Studio, llama-server, vLLM, …). We reuse the
 # existing reqwest client; no in-process GGML runtime to avoid the static
@@ -69,7 +69,6 @@ tauri-plugin-notification = "2"
 # OpenAI API key lives in macOS Keychain (apple-native backend, no D-Bus
 # / linux-keyutils transitive deps). Migration from the legacy SQLite
 # row is one-shot inside read_openai_api_key.
-keyring = { version = "3", default-features = false, features = ["apple-native"] }
 # Live cloud-sync engine (PocketBase-backed, framework-agnostic). In-tree at
 # crates/cloud-sync. Optional + behind the `cloud` feature so a pure local-only
 # build can drop it (and all sync networking) entirely. Its deps are a strict
@@ -115,10 +114,14 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-plugin-updater = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSSet", "NSString"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["sync-secret-service"] }
 
 [profile.dev]
 debug = "line-tables-only"

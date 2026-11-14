@@ -239,9 +239,20 @@ pub fn unload(shared: &SharedContext) {
     *shared.lock() = None;
 }
 
+/// whisper.cpp defaults to a handful of threads; the decode is the live
+/// transcript's whole latency budget, so use the machine's cores (capped so a
+/// big server CPU doesn't thrash).
+fn whisper_threads() -> i32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get().min(8) as i32)
+        .unwrap_or(4)
+}
+
 fn context_params(use_gpu: bool) -> WhisperContextParameters<'static> {
     let mut params = WhisperContextParameters::default();
-    params.use_gpu = use_gpu;
+    // This build has no Metal/CUDA backend on Linux; asking for a GPU there
+    // only makes whisper.cpp log a fallback.
+    params.use_gpu = use_gpu && cfg!(target_os = "macos");
     // DTW alignment must stay off: its output (`t_dtw`) is unread here, and
     // whisper.cpp's `median_filter` aborts the process on a decode window
     // shorter than 140 ms.
@@ -373,6 +384,7 @@ pub async fn transcribe_file_segments(
             .create_state()
             .map_err(|e| anyhow!("create whisper state: {e}"))?;
         let mut params = FullParams::new(preset.sampling());
+        params.set_n_threads(whisper_threads());
         params.set_print_progress(false);
         params.set_print_special(false);
         params.set_print_realtime(false);
@@ -651,6 +663,7 @@ mod model_tests {
             let mut total = 0;
             for dur in [100, 120, 140, 160, 200] {
                 let mut params = FullParams::new(Preset::Quality.sampling());
+                params.set_n_threads(whisper_threads());
                 params.set_print_progress(false);
                 params.set_print_realtime(false);
                 params.set_print_timestamps(false);

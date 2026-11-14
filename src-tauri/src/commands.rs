@@ -7551,6 +7551,8 @@ fn sidecar_path(_app: &AppHandle) -> Result<PathBuf, String> {
                 dir.join("audio-capture"),
                 dir.join("audio-capture-aarch64-apple-darwin"),
                 dir.join("audio-capture-x86_64-apple-darwin"),
+                dir.join("audio-capture-x86_64-unknown-linux-gnu"),
+                dir.join("audio-capture-aarch64-unknown-linux-gnu"),
             ];
             for c in candidates {
                 if c.exists() {
@@ -7562,7 +7564,12 @@ fn sidecar_path(_app: &AppHandle) -> Result<PathBuf, String> {
 
     // 2) Dev (`tauri dev`): the binary lives under src-tauri/binaries/.
     if let Ok(cwd) = std::env::current_dir() {
-        for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        for triple in [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+        ] {
             let p = cwd.join(format!("src-tauri/binaries/audio-capture-{triple}"));
             if p.exists() { return Ok(p); }
             let p = cwd.join(format!("binaries/audio-capture-{triple}"));

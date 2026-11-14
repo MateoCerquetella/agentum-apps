@@ -14,6 +14,10 @@ mod wav;
 mod recording;
 mod menubar;
 mod deep_link;
+#[cfg(target_os = "macos")]
+mod notifications;
+#[cfg(not(target_os = "macos"))]
+#[path = "notifications/linux.rs"]
 mod notifications;
 mod sessions;
 mod commands;
@@ -142,48 +146,51 @@ where
             }
         })
         .setup(move |app| {
-            // Point GGML at our prebuilt default.metallib BEFORE any
-            // whisper.cpp init runs. whisper-rs 0.13 ships a vendored
-            // ggml whose runtime Metal-source compile path silently
-            // breaks on some macOS setups (whisper.cpp#3009 — sed-
-            // based ggml-common.h embed misfires under cmake), causing
-            // shader compile to fail with `undeclared identifier
-            // 'block_q5_1'` and falling back to BLAS (CPU). With
-            // GGML_METAL_PATH_RESOURCES set to a directory containing
-            // a precompiled `default.metallib`, GGML's loader uses
-            // that instead and skips the broken source path entirely
-            // — restoring full Metal GPU acceleration.
-            //
-            // Tauri's bundle config maps `resources/default.metallib`
-            // to <Resources>/default.metallib in production, but in
-            // dev mode the path layout is different — try a couple
-            // of plausible locations and log whichever wins so a
-            // missing metallib is visible in stderr instead of just
-            // silently degrading to BLAS.
-            if let Ok(resource_dir) = app.path().resource_dir() {
-                let candidates = [
-                    resource_dir.clone(),
-                    resource_dir.join("resources"),
-                    resource_dir.join("Resources"),
-                ];
-                let found = candidates
-                    .iter()
-                    .find(|p| p.join("default.metallib").exists())
-                    .cloned();
-                match found {
-                    Some(dir) => {
-                        eprintln!(
-                            "ggml metal: GGML_METAL_PATH_RESOURCES={}",
-                            dir.display()
-                        );
-                        std::env::set_var("GGML_METAL_PATH_RESOURCES", &dir);
-                    }
-                    None => {
-                        eprintln!(
-                            "ggml metal: default.metallib not found near {} — Metal will try runtime shader compile and likely fall back to BLAS (CPU). Tried: {}",
-                            resource_dir.display(),
-                            candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
-                        );
+            #[cfg(target_os = "macos")]
+            {
+                // Point GGML at our prebuilt default.metallib BEFORE any
+                // whisper.cpp init runs. whisper-rs 0.13 ships a vendored
+                // ggml whose runtime Metal-source compile path silently
+                // breaks on some macOS setups (whisper.cpp#3009 — sed-
+                // based ggml-common.h embed misfires under cmake), causing
+                // shader compile to fail with `undeclared identifier
+                // 'block_q5_1'` and falling back to BLAS (CPU). With
+                // GGML_METAL_PATH_RESOURCES set to a directory containing
+                // a precompiled `default.metallib`, GGML's loader uses
+                // that instead and skips the broken source path entirely
+                // — restoring full Metal GPU acceleration.
+                //
+                // Tauri's bundle config maps `resources/default.metallib`
+                // to <Resources>/default.metallib in production, but in
+                // dev mode the path layout is different — try a couple
+                // of plausible locations and log whichever wins so a
+                // missing metallib is visible in stderr instead of just
+                // silently degrading to BLAS.
+                if let Ok(resource_dir) = app.path().resource_dir() {
+                    let candidates = [
+                        resource_dir.clone(),
+                        resource_dir.join("resources"),
+                        resource_dir.join("Resources"),
+                    ];
+                    let found = candidates
+                        .iter()
+                        .find(|p| p.join("default.metallib").exists())
+                        .cloned();
+                    match found {
+                        Some(dir) => {
+                            eprintln!(
+                                "ggml metal: GGML_METAL_PATH_RESOURCES={}",
+                                dir.display()
+                            );
+                            std::env::set_var("GGML_METAL_PATH_RESOURCES", &dir);
+                        }
+                        None => {
+                            eprintln!(
+                                "ggml metal: default.metallib not found near {} — Metal will try runtime shader compile and likely fall back to BLAS (CPU). Tried: {}",
+                                resource_dir.display(),
+                                candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
+                            );
+                        }
                     }
                 }
             }

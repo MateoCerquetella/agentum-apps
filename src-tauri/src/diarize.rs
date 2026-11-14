@@ -503,6 +503,8 @@ fn sidecar_path(app: &AppHandle) -> Result<PathBuf> {
                 "speaker-diarize",
                 "speaker-diarize-aarch64-apple-darwin",
                 "speaker-diarize-x86_64-apple-darwin",
+                "speaker-diarize-x86_64-unknown-linux-gnu",
+                "speaker-diarize-aarch64-unknown-linux-gnu",
             ] {
                 let p = dir.join(name);
                 if p.exists() {
@@ -512,7 +514,12 @@ fn sidecar_path(app: &AppHandle) -> Result<PathBuf> {
         }
     }
     if let Ok(cwd) = std::env::current_dir() {
-        for triple in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        for triple in [
+            "aarch64-apple-darwin",
+            "x86_64-apple-darwin",
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+        ] {
             let p = cwd.join(format!("src-tauri/binaries/speaker-diarize-{triple}"));
             if p.exists() {
                 return Ok(p);
