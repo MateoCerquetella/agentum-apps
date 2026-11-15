@@ -6,6 +6,7 @@
 //! Two sources are captured with `parec`: the default input (mic) and the
 //! default sink's monitor (sys).
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,17 @@ const CHUNK_MAX_FRAMES: u64 = 15 * RATE as u64;
 const VAD_SILENCE_FRAMES: u64 = (RATE as u64) / 2; // 500 ms
 const CHUNK_SILENCE_PEAK: f32 = 0.005;
 const VAD_FRAME_PEAK: f32 = 0.008;
+/// A buffer is voice when its peak also clears the background by ~10 dB. A
+/// desktop mic's noise floor often sits above `VAD_FRAME_PEAK`, and then no
+/// pause was ever seen: every chunk ran to the 15 s max before the live
+/// transcript got a word.
+const VAD_FLOOR_MARGIN: f32 = 3.0;
+/// The background is the quietest buffer of this window. Speech dips between
+/// words many times inside it, so a talker can't raise the floor.
+const VAD_FLOOR_WINDOW_FRAMES: u64 = 3 * RATE as u64;
+/// A chunk with less voice than this holds only background noise and clicks:
+/// not worth a Whisper call, which can hallucinate words into it.
+const CHUNK_MIN_VOICE_FRAMES: u64 = RATE as u64 / 25; // 40 ms
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static PAUSE: AtomicBool = AtomicBool::new(false);
@@ -94,6 +106,8 @@ struct ChunkWriter {
     written: u64,
     peak: f32,
     silent_run: u64,
+    voiced: u64,
+    floor: NoiseFloor,
     total_frames: u64,
     chunk_start: u64,
     stats: Arc<Stats>,
@@ -110,6 +124,8 @@ impl ChunkWriter {
             written: 0,
             peak: 0.0,
             silent_run: 0,
+            voiced: 0,
+            floor: NoiseFloor::default(),
             total_frames: 0,
             chunk_start: 0,
             stats,
@@ -155,10 +171,12 @@ impl ChunkWriter {
         if peak > self.peak {
             self.peak = peak;
         }
-        if peak < VAD_FRAME_PEAK {
-            self.silent_run += samples.len() as u64;
-        } else {
+        let floor = self.floor.push(peak, samples.len() as u64);
+        if is_voice(peak, floor) {
             self.silent_run = 0;
+            self.voiced += samples.len() as u64;
+        } else {
+            self.silent_run += samples.len() as u64;
         }
         let vad_rotate = self.written >= CHUNK_MIN_FRAMES && self.silent_run >= VAD_SILENCE_FRAMES;
         if self.written >= CHUNK_MAX_FRAMES || vad_rotate {
@@ -174,7 +192,7 @@ impl ChunkWriter {
         if let Some(file) = self.file.take() {
             file.finalize().map_err(|e| format!("close chunk: {e}"))?;
         }
-        if self.peak >= CHUNK_SILENCE_PEAK {
+        if self.peak >= CHUNK_SILENCE_PEAK && self.voiced >= CHUNK_MIN_VOICE_FRAMES {
             self.stats.chunks.fetch_add(1, Ordering::Relaxed);
             emit(serde_json::json!({
                 "event": "chunk",
@@ -187,6 +205,7 @@ impl ChunkWriter {
         }
         self.peak = 0.0;
         self.silent_run = 0;
+        self.voiced = 0;
         self.open_next()
     }
 
@@ -199,6 +218,32 @@ impl ChunkWriter {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+#[derive(Default)]
+struct NoiseFloor {
+    recent: VecDeque<(f32, u64)>,
+    frames: u64,
+}
+
+impl NoiseFloor {
+    /// Adds one buffer's peak and returns the floor over the window.
+    fn push(&mut self, peak: f32, frames: u64) -> f32 {
+        self.recent.push_back((peak, frames));
+        self.frames += frames;
+        while let Some(&(_, oldest)) = self.recent.front() {
+            if self.frames - oldest < VAD_FLOOR_WINDOW_FRAMES {
+                break;
+            }
+            self.recent.pop_front();
+            self.frames -= oldest;
+        }
+        self.recent.iter().map(|(p, _)| *p).fold(f32::MAX, f32::min)
+    }
+}
+
+fn is_voice(peak: f32, floor: f32) -> bool {
+    peak >= VAD_FRAME_PEAK.max(floor * VAD_FLOOR_MARGIN)
 }
 
 struct FullWriter {
@@ -258,6 +303,50 @@ impl FullWriter {
     }
 }
 
+/// The client name this sidecar's `parec` streams carry.
+const CLIENT_NAME: &str = "Eardrop";
+
+/// Captures that are never a meeting, by application name or binary: our own
+/// streams, plain recorders (`parec` is `pacat` on disk), and mixers that
+/// meter the microphone.
+const NOT_A_MEETING: &[&str] = &[CLIENT_NAME, "parec", "pacat", "pw-record", "pw-cat", "pavucontrol", "pwvucontrol"];
+
+/// The apps recording from a microphone now, as `[{"id", "name"}]`, for
+/// meeting detection. A capture of a sink's monitor (a visualizer, our own
+/// system stream) is not a microphone, and PipeWire's own streams (loopbacks,
+/// noise-suppression filters) carry no application.
+fn mic_apps() -> Vec<serde_json::Value> {
+    let list = |what: &str| -> Vec<serde_json::Value> {
+        std::process::Command::new("pactl")
+            .args(["-f", "json", "list", what])
+            .output()
+            .ok()
+            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+    };
+    let monitors: Vec<u64> = list("sources")
+        .iter()
+        .filter(|s| s["properties"]["device.class"] == "monitor")
+        .filter_map(|s| s["index"].as_u64())
+        .collect();
+    mic_captures(&list("source-outputs"), &monitors)
+}
+
+fn mic_captures(outputs: &[serde_json::Value], monitors: &[u64]) -> Vec<serde_json::Value> {
+    outputs
+        .iter()
+        .filter(|o| !o["source"].as_u64().is_some_and(|i| monitors.contains(&i)))
+        .filter_map(|o| {
+            let p = &o["properties"];
+            let id = p["application.process.binary"].as_str().unwrap_or_default();
+            let name = p["application.name"].as_str().filter(|n| !n.is_empty()).unwrap_or(id);
+            (!name.is_empty() && !NOT_A_MEETING.contains(&id) && !NOT_A_MEETING.contains(&name))
+                .then(|| serde_json::json!({ "id": id, "name": name }))
+        })
+        .collect()
+}
+
 fn spec() -> hound::WavSpec {
     hound::WavSpec {
         channels: 1,
@@ -289,6 +378,7 @@ fn spawn_parec(device: &str) -> std::io::Result<std::process::Child> {
             "--rate=16000",
             "--channels=1",
             "--latency-msec=20",
+            &format!("--client-name={CLIENT_NAME}"),
             "--device",
             device,
         ])
@@ -396,6 +486,10 @@ fn main() {
             emit(serde_json::json!({"screen": "granted"}));
             return;
         }
+        Some("mic-apps") => {
+            emit(serde_json::json!({ "apps": mic_apps() }));
+            return;
+        }
         Some("--import") => {
             emit_error("audio import is not implemented on Linux yet");
             emit(serde_json::json!({"event": "stopped"}));
@@ -416,6 +510,9 @@ fn main() {
     }
 
     install_signals();
+    // An orphan is adopted by the nearest subreaper (systemd --user), not
+    // always PID 1, so watch for any change of parent.
+    let parent = unsafe { libc::getppid() };
     let stats = Arc::new(Stats::default());
     let mic_device = std::env::var("HUM_AUDIO_MIC").unwrap_or_else(|_| "@DEFAULT_SOURCE@".into());
     let sys_device = std::env::var("HUM_AUDIO_SYS").unwrap_or_else(|_| default_sink_monitor());
@@ -460,7 +557,7 @@ fn main() {
         }
         if last_parent_check.elapsed() >= Duration::from_secs(2) {
             last_parent_check = Instant::now();
-            if unsafe { libc::getppid() } == 1 {
+            if unsafe { libc::getppid() } != parent {
                 STOP.store(true, Ordering::SeqCst);
             }
         }
@@ -474,4 +571,64 @@ fn main() {
     let _ = mic_handle.join();
     let _ = sys_handle.join();
     emit(serde_json::json!({"event": "stopped"}));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BUF: u64 = RATE as u64 / 50; // 20 ms, what parec delivers
+
+    /// Feeds 20 ms buffers and returns the longest run of silence, in ms.
+    fn longest_silence(floor: &mut NoiseFloor, peaks: impl IntoIterator<Item = f32>) -> u64 {
+        let (mut run, mut longest) = (0, 0);
+        for peak in peaks {
+            let f = floor.push(peak, BUF);
+            run = if is_voice(peak, f) { 0 } else { run + 20 };
+            longest = longest.max(run);
+        }
+        longest
+    }
+
+    fn steady(peak: f32, ms: usize) -> Vec<f32> {
+        vec![peak; ms / 20]
+    }
+
+    /// Five seconds of talk: 180 ms syllables at 0.3 with 20 ms dips between them.
+    fn talk() -> Vec<f32> {
+        (0..250).map(|i| if i % 10 == 9 { 0.03 } else { 0.3 }).collect()
+    }
+
+    #[test]
+    fn pauses_over_a_hissing_mic_are_found() {
+        let mut floor = NoiseFloor::default();
+        // Hiss at 0.02 peak sits above the fixed 0.008 threshold, which used
+        // to read every pause as voice.
+        assert_eq!(longest_silence(&mut floor, steady(0.02, 2000)), 2000, "steady hiss is silence");
+        assert_eq!(longest_silence(&mut floor, talk()), 20, "talk never pauses 500 ms");
+        assert_eq!(longest_silence(&mut floor, steady(0.02, 600)), 600, "the pause after it is found");
+    }
+
+    #[test]
+    fn a_call_on_the_mic_is_a_meeting_but_monitors_filters_and_our_parec_are_not() {
+        let capture = |source: u64, props: serde_json::Value| serde_json::json!({ "source": source, "properties": props });
+        let outputs = [
+            capture(48, serde_json::json!({ "application.name": "cava", "application.process.binary": "cava" })),
+            capture(49, serde_json::json!({ "node.name": "input.filter-chain-noise-suppression", "node.virtual": "true" })),
+            capture(49, serde_json::json!({ "application.name": "Eardrop", "application.process.binary": "pacat" })),
+            capture(49, serde_json::json!({ "application.name": "parec", "application.process.binary": "pacat" })),
+            capture(49, serde_json::json!({ "application.name": "Google Chrome", "application.process.binary": "chrome" })),
+        ];
+        assert_eq!(
+            mic_captures(&outputs, &[48]),
+            vec![serde_json::json!({ "id": "chrome", "name": "Google Chrome" })]
+        );
+    }
+
+    #[test]
+    fn a_clean_stream_keeps_the_fixed_threshold() {
+        let mut floor = NoiseFloor::default();
+        assert_eq!(longest_silence(&mut floor, steady(0.0, 1000)), 1000, "digital silence");
+        assert_eq!(longest_silence(&mut floor, steady(0.01, 200)), 0, "a quiet voice over it");
+    }
 }

@@ -928,6 +928,17 @@ pub(crate) fn ollama_native_url(openai_compat_url: &str) -> Option<String> {
     Some(format!("{stripped}/api"))
 }
 
+/// Asks Ollama to unload `model` now (`keep_alive: 0`); a model mid-request
+/// goes once it finishes, and the next request loads it again. A recording on
+/// a Vulkan build needs the GPU memory for Whisper.
+pub(crate) async fn ollama_unload(openai_compat_url: &str, model: &str) {
+    let Some(api) = ollama_native_url(openai_compat_url) else { return };
+    let body = serde_json::json!({ "model": model, "keep_alive": 0 });
+    if let Err(e) = local_client().post(format!("{api}/generate")).json(&body).send().await {
+        eprintln!("[llm] unload {model}: {e}");
+    }
+}
+
 #[derive(Serialize)]
 struct OllamaChatRequest<'a> {
     model: &'a str,

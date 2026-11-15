@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use objc2_user_notifications::UNNotificationDefaultActionIdentifier;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 
@@ -21,7 +21,7 @@ pub(crate) use permission::Authorization;
 pub(crate) const RESPONSE_EVENT: &str = "notification_response";
 
 /// What the user clicked on a notification Eardrop posted.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Response {
     /// The id the notification was posted with.

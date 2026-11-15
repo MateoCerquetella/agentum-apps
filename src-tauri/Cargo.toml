@@ -109,11 +109,12 @@ default = ["cloud"]
 # teams UI stays present but inert — no sync worker, no sync networking.
 cloud = ["dep:cloud-sync"]
 custom-protocol = ["tauri/custom-protocol"]
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"
+# Linux GPU Whisper through Vulkan. Needs Vulkan headers and glslc at build
+# time (VULKAN_SDK); see docs/linux.md. macOS always uses Metal.
+vulkan = ["whisper-rs/vulkan"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal", "raw-api"] }
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 block2 = "0.6"
 objc2 = "0.6"

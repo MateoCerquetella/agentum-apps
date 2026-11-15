@@ -1509,6 +1509,45 @@ mod tests {
         );
     }
 
+    /// The whole loop, retrieval included, against a real local model:
+    /// `EARDROP_OLLAMA_MODEL=<model> cargo test --lib chat_local_live -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn chat_local_live() {
+        let model = std::env::var("EARDROP_OLLAMA_MODEL").expect("EARDROP_OLLAMA_MODEL");
+        let dir = tempfile::tempdir().unwrap();
+        let (dbh, _path) = temp_db(&dir);
+        let note_id = seed_note(&dbh, "Launch sync", "We decided to run Whisper on the graphics card with Vulkan.");
+        let conv_id = conv(&dbh, &note_id);
+        let ctx = ChatCtx { base_url: "http://127.0.0.1:11434/v1", model: &model, ..FAKE_CTX };
+        let mut events: Vec<ChatEvent> = Vec::new();
+        run_chat(
+            &dbh,
+            &OllamaChatAdapter,
+            ctx,
+            &conv_id,
+            "",
+            &ToolScope::All,
+            UNPINNED,
+            "",
+            None,
+            "Where did we decide to run Whisper?",
+            None,
+            |ev| events.push(ev),
+        )
+        .await
+        .expect("the local model must answer");
+        let answer: String = events
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::TextDelta { delta, .. } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect();
+        println!("answer: {answer}");
+        assert!(answer.to_lowercase().contains("vulkan") || answer.to_lowercase().contains("graphics"), "{answer}");
+    }
+
     #[tokio::test]
     async fn run_chat_persists_both_messages_and_streams_answer() {
         let dir = tempfile::tempdir().unwrap();

@@ -49,6 +49,8 @@ export function mockTauri(
         return "Command+Control+KeyR";
       case "launch_at_login_get":
         return false;
+      case "playback_supported":
+        return true;
       case "note_timeline_repair":
         return { repaired: false, coversTranscript: true };
       case "stored_audio_stats":

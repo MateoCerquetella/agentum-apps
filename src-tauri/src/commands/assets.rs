@@ -23,6 +23,45 @@ pub fn system_arch() -> String {
     std::env::consts::ARCH.to_string()
 }
 
+/// Whether the window can play a recording. WebKitGTK plays through
+/// GStreamer, and when `playbin`, `autoaudiosink` or `wavparse` is missing the
+/// web process aborts as soon as an `<audio>` element loads a file, so on
+/// Linux the player is only drawn once their plugins are installed.
+#[tauri::command]
+pub fn playback_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    return gst_plugins_present(&gst_plugin_dirs(), &["playback", "autodetect", "wavparse"]);
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+/// GStreamer's plugin directories: its environment overrides, then the usual
+/// distribution paths.
+#[cfg(target_os = "linux")]
+fn gst_plugin_dirs() -> Vec<std::path::PathBuf> {
+    let from_env = ["GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_PATH_1_0", "GST_PLUGIN_PATH"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .flat_map(|v| std::env::split_paths(&v).collect::<Vec<_>>());
+    let usual = [
+        "/usr/lib/gstreamer-1.0",
+        "/usr/lib64/gstreamer-1.0",
+        "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
+        "/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
+        "/usr/local/lib/gstreamer-1.0",
+    ]
+    .into_iter()
+    .map(std::path::PathBuf::from);
+    from_env.chain(usual).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn gst_plugins_present(dirs: &[std::path::PathBuf], plugins: &[&str]) -> bool {
+    plugins
+        .iter()
+        .all(|p| dirs.iter().any(|d| d.join(format!("libgst{p}.so")).exists()))
+}
+
 /// Path to the per-note diagnostics directory. Always returns a valid
 /// path (whether or not files actually exist there yet); the frontend
 /// uses it to open the directory in Finder so the user can inspect the
@@ -193,4 +232,22 @@ pub fn note_diagnostics_files(app: AppHandle, note_id: String) -> Result<Vec<Str
     }
     out.sort();
     Ok(out)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::gst_plugins_present;
+
+    #[test]
+    fn playback_needs_every_plugin_in_some_directory() {
+        let base = tempfile::tempdir().unwrap();
+        let good = tempfile::tempdir().unwrap();
+        std::fs::write(base.path().join("libgstplayback.so"), b"").unwrap();
+        std::fs::write(good.path().join("libgstautodetect.so"), b"").unwrap();
+        let dirs = [base.path().to_path_buf(), good.path().to_path_buf()];
+        let needed = ["playback", "autodetect", "wavparse"];
+        assert!(!gst_plugins_present(&dirs, &needed), "wavparse is missing");
+        std::fs::write(good.path().join("libgstwavparse.so"), b"").unwrap();
+        assert!(gst_plugins_present(&dirs, &needed));
+    }
 }

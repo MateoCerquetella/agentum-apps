@@ -220,12 +220,29 @@ fn ensure_loaded(
     // explicitly clear the slot first — enough on memory-tight machines
     // to push Metal into "failed to allocate context" territory.
     *guard = None;
-    let params = context_params(use_gpu);
-    let ctx = WhisperContext::new_with_params(
-        model_path.to_str().ok_or_else(|| anyhow!("non-utf8 model path"))?,
-        params,
-    )
-    .map_err(|e| anyhow!("load whisper model: {e}"))?;
+    let path = model_path.to_str().ok_or_else(|| anyhow!("non-utf8 model path"))?;
+    let gpu = gpu_available(use_gpu) && gpu_has_room(model_path);
+    if gpu_available(use_gpu) && !gpu {
+        eprintln!("[whisper] not enough free GPU memory; using the CPU");
+    }
+    let started = std::time::Instant::now();
+    let (ctx, on_gpu) = match WhisperContext::new_with_params(path, context_params(gpu)) {
+        Ok(ctx) => (ctx, gpu),
+        // The CPU is slower but still transcribes the meeting.
+        Err(e) if gpu => {
+            eprintln!("[whisper] GPU load failed ({e}); using the CPU");
+            let ctx = WhisperContext::new_with_params(path, context_params(false))
+                .map_err(|e| anyhow!("load whisper model: {e}"))?;
+            (ctx, false)
+        }
+        Err(e) => return Err(anyhow!("load whisper model: {e}")),
+    };
+    eprintln!(
+        "[whisper] loaded {} on the {} in {} ms",
+        model_path.file_name().unwrap_or_default().to_string_lossy(),
+        if on_gpu { "GPU" } else { "CPU" },
+        started.elapsed().as_millis()
+    );
     let arc = Arc::new(ctx);
     *guard = Some(LoadedModel {
         path: model_path.to_path_buf(),
@@ -248,11 +265,50 @@ fn whisper_threads() -> i32 {
         .unwrap_or(4)
 }
 
-fn context_params(use_gpu: bool) -> WhisperContextParameters<'static> {
+/// Whether this build has a GPU backend to honour `use_gpu` with: Metal on
+/// macOS, Vulkan on Linux when built with `--features vulkan`.
+fn gpu_available(use_gpu: bool) -> bool {
+    use_gpu && cfg!(any(target_os = "macos", feature = "vulkan"))
+}
+
+/// VRAM Whisper needs beyond its weights: KV caches and compute buffers.
+#[cfg(feature = "vulkan")]
+const GPU_HEADROOM: u64 = 512 << 20;
+
+/// Whether the GPU can hold the model, waiting up to 3 s for memory a local
+/// LLM was just asked to free. On Vulkan a failed allocation aborts the
+/// process inside whisper.cpp instead of returning an error, so this is asked
+/// before every load.
+#[cfg(feature = "vulkan")]
+fn gpu_has_room(model_path: &Path) -> bool {
+    use whisper_rs::whisper_rs_sys::{ggml_backend_vk_get_device_count, ggml_backend_vk_get_device_memory};
+    // SAFETY: no arguments. The count also starts ggml's Vulkan instance,
+    // which the memory query asserts is up.
+    if unsafe { ggml_backend_vk_get_device_count() } < 1 {
+        return false;
+    }
+    let need = std::fs::metadata(model_path).map_or(0, |m| m.len()) + GPU_HEADROOM;
+    for _ in 0..12 {
+        let (mut free, mut total) = (0usize, 0usize);
+        // SAFETY: two out-parameters; device 0 is the one whisper.cpp uses.
+        unsafe { ggml_backend_vk_get_device_memory(0, &mut free, &mut total) };
+        if free as u64 >= need {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    false
+}
+
+/// Metal shares the Mac's memory, so there is nothing to ask first.
+#[cfg(not(feature = "vulkan"))]
+fn gpu_has_room(_model_path: &Path) -> bool {
+    true
+}
+
+fn context_params(gpu: bool) -> WhisperContextParameters<'static> {
     let mut params = WhisperContextParameters::default();
-    // This build has no Metal/CUDA backend on Linux; asking for a GPU there
-    // only makes whisper.cpp log a fallback.
-    params.use_gpu = use_gpu && cfg!(target_os = "macos");
+    params.use_gpu = gpu;
     // DTW alignment must stay off: its output (`t_dtw`) is unread here, and
     // whisper.cpp's `median_filter` aborts the process on a decode window
     // shorter than 140 ms.

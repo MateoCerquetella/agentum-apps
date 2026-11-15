@@ -53,8 +53,52 @@ func printJSON(_ obj: [String: Any]) {
     }
 }
 
+// MARK: - Meeting detection
+
+/// The apps recording from a microphone now, as [{"id": bundle id, "name"}].
+/// Core Audio's process objects arrived in macOS 14.4; before that nothing is
+/// reported. Eardrop's own capture (this sidecar, recording) is left out.
+func micApps() -> [[String: String]] {
+    guard #available(macOS 14.4, *) else { return [] }
+    func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+    func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
+        var a = address(selector)
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(object, &a, 0, nil, &size, &value) == noErr
+    }
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var list = address(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &processes) == noErr else { return [] }
+    return processes.compactMap { process in
+        var recording: UInt32 = 0
+        guard read(process, kAudioProcessPropertyIsRunningInput, &recording), recording != 0 else { return nil }
+        var pid: pid_t = 0
+        _ = read(process, kAudioProcessPropertyPID, &pid)
+        var bundle: Unmanaged<CFString>?
+        let id = read(process, kAudioProcessPropertyBundleID, &bundle) ? (bundle?.takeRetainedValue() as String? ?? "") : ""
+        var buf = [CChar](repeating: 0, count: 256)
+        _ = proc_name(pid, &buf, 256)
+        if id.hasPrefix("so.eardrop.app") || String(cString: buf) == "audio-capture" { return nil }
+        // A browser records in a helper process: "Google Chrome Helper" is Chrome.
+        let full = NSRunningApplication(processIdentifier: pid)?.localizedName ?? String(cString: buf)
+        let name = full.components(separatedBy: " Helper").first ?? full
+        return ["id": id, "name": name.isEmpty ? "An app" : name]
+    }
+}
+
 if allArgs.count >= 2 {
     switch allArgs[1] {
+    case "mic-apps":
+        if let data = try? JSONSerialization.data(withJSONObject: ["apps": micApps()]),
+           let line = String(data: data, encoding: .utf8) {
+            print(line)
+        }
+        exit(0)
     case "status":
         printJSON([
             "microphone": micStatusString(),

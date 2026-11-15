@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { ipc, onToggleRecord } from "./ipc";
 import { resolveHotkeyAction } from "./hotkey";
 import { useNotesStore, useRecordingStore } from "./store";
@@ -20,6 +20,14 @@ function routeNoteIsReadOnly(noteId: string): boolean {
 
 function routeNoteId(pathname: string): string | null {
   return pathname.match(/^\/note\/([^/]+)$/)?.[1] ?? null;
+}
+
+/** Record into a new note and open it, so the live transcript is on screen. */
+export async function recordInNewNote(navigate: NavigateFunction) {
+  const note = await ipc.createNote();
+  useNotesStore.getState().upsertLocal(note);
+  navigate(`/note/${note.id}`);
+  await ipc.recordingStart(note.id);
 }
 
 export function useGlobalShortcuts() {
@@ -94,10 +102,7 @@ export function useGlobalShortcuts() {
         } else if (action.kind === "startNew") {
           // Nothing open to record into, so make somewhere to put it — and go
           // there, since the window is visible and the user is watching.
-          const note = await ipc.createNote();
-          useNotesStore.getState().upsertLocal(note);
-          navigate(`/note/${note.id}`);
-          await ipc.recordingStart(note.id);
+          await recordInNewNote(navigate);
         }
       } catch (e) {
         useRecordingStore.getState().pushError({ noteId: null, message: String(e) });

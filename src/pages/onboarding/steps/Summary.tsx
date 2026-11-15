@@ -75,7 +75,8 @@ async function seedChatProvider(chatProvider: "openai" | "ollama", chatModel: st
 export function SummaryStep({ ctx }: { ctx: StepContext }) {
   // null = still resolving whether an OpenAI key exists.
   const [hasOpenAiKey, setHasOpenAiKey] = useState<boolean | null>(null);
-  const [selection, setSelection] = useState<Option>(null);
+  // Eardrop keeps meetings on this machine: the local server is the default.
+  const [selection, setSelection] = useState<Option>("local");
 
   // OpenAI inline-key mechanics (only rendered when no key exists yet) come
   // from the shared hook (#22); the step wraps test() with its commit point.
@@ -99,7 +100,6 @@ export function SummaryStep({ ctx }: { ctx: StepContext }) {
         if (cancelled) return;
         const has = !!k;
         setHasOpenAiKey(has);
-        if (has) setSelection("openai");
       })
       .catch(() => {
         if (!cancelled) setHasOpenAiKey(false);
@@ -251,8 +251,7 @@ export function SummaryStep({ ctx }: { ctx: StepContext }) {
 
   const loading = hasOpenAiKey === null;
 
-  // Neutral framing when no OpenAI key: show the trade-off line and never
-  // preselect Local (we simply never call setSelection("local") on mount).
+  // Neutral framing when no OpenAI key: show the trade-off line.
   const neutral = hasOpenAiKey === false;
 
   if (loading) {

@@ -88,6 +88,7 @@ import {
   renameSpeakerAcrossNotes,
 } from "../lib/crossNoteRename";
 import { cn } from "../lib/cn";
+import { DEFAULTS } from "./settings/types";
 import { NoteAccessPicker } from "../components/NoteAccess";
 import {
   PANEL_FLOOR,
@@ -366,12 +367,11 @@ export function Note() {
   const [billingOpen, setBillingOpen] = useState(false);
   const [uiLang, setUiLang] = useState<string>("no");
   const [globalProvider, setGlobalProvider] = useState<string>("openai");
-  // Device-wide audio retention (#24). Off is the shipped default, so an
-  // unresolved read means off — don't promise a player that isn't coming. Read
+  // Device-wide audio retention (#24). Unset means the shipped default. Read
   // through the settings bus, not a plain fetch: Settings is a dialog over a
   // *pinned* router location, so this view never sees the trip to /settings and
   // back and can't use navigation as its cue to re-read.
-  const keepAudio = useLiveSetting("keep_audio") === "true";
+  const keepAudio = (useLiveSetting("keep_audio") ?? DEFAULTS.keep_audio) === "true";
   // Live reasoning + content streamed from the local LLM. Cleared each time a
   // new summarize starts and again when the summary lands. Scoped by note id
   // so a delta from a different note's run doesn't leak into this view.
@@ -1970,7 +1970,7 @@ export function NoteToolbar({
   // nothing to save, rather than greyed here, where a menu item has no room for
   // a reason. Disabled while a capture or a replay may still be writing a take.
   const [audioOpen, setAudioOpen] = useState(false);
-  const keepAudio = useLiveSetting("keep_audio") === "true";
+  const keepAudio = (useLiveSetting("keep_audio") ?? DEFAULTS.keep_audio) === "true";
   // The export sheet's team hint opens this. Deliberately NOT the same instance
   // as the read-only banner's in `Note` above: that one rescues the workspace a
   // note already belongs to and only exists when there is one, while the hint
@@ -3227,6 +3227,19 @@ export const TranscriptPlayer = memo(function TranscriptPlayer({
   bottomAligned: boolean;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  // null until the backend answers; no <audio> is created before that, since on
+  // Linux without GStreamer's playback plugins loading one aborts the page.
+  const [canPlay, setCanPlay] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    ipc.playbackSupported().then(
+      (yes) => !cancelled && setCanPlay(yes),
+      () => !cancelled && setCanPlay(false),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // Which session's audio is loaded in the player. Defaults to the first
   // session that has a playback file. Clicking a pill (or a word in another
   // session) switches it.
@@ -3297,6 +3310,34 @@ export const TranscriptPlayer = memo(function TranscriptPlayer({
       cancelled = true;
     };
   }, [activeSessionId, noteId, fallbackPlaybackUrl]);
+  // WebKitGTK's media player reads http(s), blob: and file: sources only and
+  // rejects asset:// as a format error, so on Linux the file is read into a blob.
+  // shortcut: the whole recording sits in memory (about 115 MB an hour); stream
+  // it from a local server if notes get much longer.
+  const [srcUrl, setSrcUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!activeUrl || !navigator.userAgent.includes("Linux")) {
+      setSrcUrl(activeUrl);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    fetch(activeUrl)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrcUrl(objectUrl);
+      })
+      .catch((e) => {
+        console.warn("[player] could not read the recording:", e);
+        if (!cancelled) setSrcUrl(null);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [activeUrl]);
   const [isPlaying, setIsPlaying] = useState(false);
   // Topmost session divider currently in view — the idle active-pill anchor.
   const [topVisibleSessionId, setTopVisibleSessionId] = useState<string | null>(null);
@@ -3713,10 +3754,10 @@ export const TranscriptPlayer = memo(function TranscriptPlayer({
             user turned retention off themselves, so being told where the switch
             is reads as nagging. The greyed re-diarize control's tooltip still
             names it, for the case where someone wants the capability back. */}
-        {audioAvailable ? (
+        {audioAvailable && canPlay ? (
           <audio
             ref={audioRef}
-            src={activeUrl ?? undefined}
+            src={srcUrl ?? undefined}
             controls
             // preload="auto" so the whole WAV streams in up-front and
             // every subsequent seek is in-memory. With "metadata" each
@@ -3728,9 +3769,12 @@ export const TranscriptPlayer = memo(function TranscriptPlayer({
           />
         ) : (
           <p className="flex-1 text-xs text-[var(--color-text-muted)]">
-            {keepAudio
-              ? "No audio saved for this recording."
-              : "Audio not stored on this device."}
+            {audioAvailable
+              ? canPlay === false &&
+                "To play recordings, install GStreamer's base and good plugins (gst-plugins-base, gst-plugins-good) and restart Eardrop."
+              : keepAudio
+                ? "No audio saved for this recording."
+                : "Audio not stored on this device."}
           </p>
         )}
       </div>

@@ -97,7 +97,7 @@ const DIARIZE_MODEL_MISSING_UNLABELLED: &str = "Speaker diarization model isn't 
 // silence_rms_threshold setting for noisy environments.
 const DEFAULT_SILENCE_RMS_THRESHOLD: f32 = 0.005;
 
-// `keep_audio` defaults off. Its value is read through
+// `keep_audio` defaults on. Its value is read through
 // `sessions::retain_audio` (which owns the default) via `keep_audio_enabled`;
 // off means recordings live in the temp dir for the post-stop pipeline and are
 // deleted at the end, with no playback.wav and no source copies left behind.
@@ -2958,6 +2958,9 @@ pub async fn recording_stop(
         t.drain_ms = ms_since(t_drain);
         t.drain_pending_chunks = pending;
     });
+    // The live transcript is done: give Whisper's memory (GPU memory on a
+    // Vulkan build) back to the local LLM that writes the title and summary.
+    local_whisper::unload(&state.whisper);
 
     // Snapshot every piece of session-derived state the post-stop chain
     // needs, NOW — *after* the drain so chunk_log includes every chunk
@@ -3103,6 +3106,20 @@ async fn run_post_stop_chain(
     eprintln!("{}", timings.summary());
     write_stop_timings(&app, &note_id, &timings).await;
     notes::purge_note_assets_if_gone(&app, &note_id);
+
+    // Granola-style: a saved meeting is summarized right away by the summary
+    // provider (the local LLM by default). An existing summary is kept;
+    // regenerating it stays a button.
+    let unsummarized = {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock();
+        db::get_note(&conn, &note_id).is_ok_and(|n| {
+            n.deleted_at.is_none() && n.summary.trim().is_empty() && !n.transcript.trim().is_empty()
+        })
+    };
+    if unsummarized {
+        let _ = summarize_note(app, note_id).await;
+    }
 }
 
 /// Wall clock for one stop chain: when stop was pressed, plus the durations
@@ -3548,7 +3565,13 @@ async fn ensure_provider_ready(
         let use_gpu = local_cfg.use_gpu;
         if let Ok(model_path) = local_model_path(app, &language, &model_id) {
             let shared = state.whisper.clone();
+            // On a Vulkan build Whisper shares the GPU with the local LLM, which
+            // nothing needs until the meeting is over: free it first.
+            let llm = (cfg!(feature = "vulkan") && use_gpu).then(|| local_llm(state)).flatten();
             tokio::spawn(async move {
+                if let Some((base_url, model)) = llm {
+                    crate::openai::ollama_unload(&base_url, &model).await;
+                }
                 if let Err(e) = local_whisper::prewarm(shared, model_path, use_gpu).await {
                     eprintln!("whisper prewarm: {e}");
                 }
@@ -3556,6 +3579,18 @@ async fn ensure_provider_ready(
         }
     }
     Ok(provider_cfg)
+}
+
+/// The local LLM's server and model, when one is set up.
+fn local_llm(state: &AppState) -> Option<(String, String)> {
+    let conn = state.db.lock();
+    let model = db::get_setting(&conn, "local_llm_model").ok().flatten().filter(|m| !m.trim().is_empty())?;
+    let base_url = db::get_setting(&conn, "local_llm_base_url")
+        .ok()
+        .flatten()
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_LOCAL_LLM_BASE_URL.to_string());
+    Some((base_url, model))
 }
 
 /// Handle one decoded sidecar event during a live capture, an import, or a

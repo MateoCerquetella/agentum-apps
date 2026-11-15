@@ -93,7 +93,8 @@ describe("settings dialog", () => {
     expect(screen.getByTestId("location")).toHaveTextContent(/^\/trash$/);
   });
 
-  it("persists the keep-audio toggle in the Recording section", async () => {
+  // Eardrop keeps audio by default so a meeting can be played back.
+  it("shows keep-audio on by default and persists turning it off", async () => {
     const saved: Record<string, string> = {};
     renderApp("/settings?tab=recording", {
       settings_set: (args) => {
@@ -107,12 +108,12 @@ describe("settings dialog", () => {
     const toggle = await within(dialog).findByRole("switch", {
       name: /keep recorded audio/i,
     });
-    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeChecked();
 
     await userEvent.click(toggle);
 
-    expect(toggle).toBeChecked();
-    expect(saved.keep_audio).toBe("true");
+    expect(toggle).not.toBeChecked();
+    expect(saved.keep_audio).toBe("false");
   });
 
   // #180: defaults on for a fresh install and for a library with no
@@ -150,22 +151,22 @@ describe("settings dialog", () => {
       name: /keep recorded audio/i,
     });
 
-    expect(within(dialog).getByText(/no audio is stored on this mac/i)).toBeInTheDocument();
-
-    await userEvent.click(toggle);
-
     expect(
       within(dialog).getByText(/keep recordings for playback and speaker re-detection/i),
     ).toBeInTheDocument();
+
+    await userEvent.click(toggle);
+
+    expect(within(dialog).getByText(/no audio is stored on this mac/i)).toBeInTheDocument();
     expect(
-      within(dialog).queryByText(/no audio is stored on this mac/i),
+      within(dialog).queryByText(/keep recordings for playback and speaker re-detection/i),
     ).not.toBeInTheDocument();
   });
 
   // #146: deferring transcription only makes sense when the audio survives the
   // recording, so the toggle is *absent* until retention is on rather than
   // present-and-disabled — a greyed switch invites the user to wonder why.
-  it("reveals Transcribe manually only once keep-audio is on", async () => {
+  it("offers Transcribe manually only while keep-audio is on", async () => {
     const saved: Record<string, string> = {};
     renderApp("/settings?tab=recording", {
       settings_set: (args) => {
@@ -179,6 +180,7 @@ describe("settings dialog", () => {
       name: /keep recorded audio/i,
     });
 
+    await userEvent.click(keep);
     expect(
       within(dialog).queryByRole("switch", { name: /transcribe manually/i }),
     ).not.toBeInTheDocument();

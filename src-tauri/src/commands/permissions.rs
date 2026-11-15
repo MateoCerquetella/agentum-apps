@@ -16,7 +16,7 @@ pub struct PermissionsStatus {
     pub notifications: String,
 }
 
-async fn run_sidecar_cmd(app: &AppHandle, mode: &str) -> Result<String, String> {
+pub(crate) async fn run_sidecar_cmd(app: &AppHandle, mode: &str) -> Result<String, String> {
     let path = super::sidecar_path(app)?;
     let mut child = tokio::process::Command::new(&path)
         .arg(mode)

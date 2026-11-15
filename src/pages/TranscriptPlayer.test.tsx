@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { TranscriptPlayer } from "./Note";
 import { mockTauri } from "../test/tauri";
@@ -147,6 +147,37 @@ describe("TranscriptPlayer session seek (BUG A/B)", () => {
   });
 });
 
+// WebKitGTK's media player rejects asset:// as a format error, so on Linux the
+// recording is read into a blob and the <audio> plays the blob.
+describe("TranscriptPlayer on Linux", () => {
+  beforeEach(() => {
+    mockTauri({ note_session_playback_path: () => null });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, blob: async () => new Blob(["RIFF"], { type: "audio/wav" }) })),
+    );
+    URL.createObjectURL = vi.fn(() => "blob:tauri://localhost/recording");
+    URL.revokeObjectURL = vi.fn();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("plays the recording from a blob read through the asset protocol", async () => {
+    const { container } = renderPlayer({
+      sessions: [session({ id: "s1", hasPlayback: true })],
+      timeline: [entry({ sessionId: "s1", text: "hello" })],
+      fallbackPlaybackUrl: "asset://localhost/playback.wav",
+    });
+    await waitFor(() => expect(audioEl(container)?.getAttribute("src")).toBe("blob:tauri://localhost/recording"));
+    expect(fetch).toHaveBeenCalledWith("asset://localhost/playback.wav");
+  });
+});
+
 // #24: with keep_audio off there is no playback.wav, but timeline.jsonl is
 // still written — so the styled reader (speaker pills, session dividers,
 // rename) must survive without anything to play.
@@ -193,6 +224,18 @@ describe("TranscriptPlayer without audio (#24)", () => {
     });
     const word = await screen.findByText("hello");
     expect(() => fireEvent.click(word)).not.toThrow();
+  });
+
+  it("draws no player where the device can't play it, and says what to install", async () => {
+    mockTauri({ note_session_playback_path: () => null, playback_supported: () => false });
+    const { container } = renderPlayer({
+      sessions: [session({ id: "s1", hasPlayback: true })],
+      timeline,
+      fallbackPlaybackUrl: "asset://localhost/playback.wav",
+      audioAvailable: true,
+    });
+    expect(await screen.findByText(/gst-plugins-good/i)).toBeInTheDocument();
+    expect(audioEl(container)).toBeNull();
   });
 
   it("says the audio is simply gone when retention is on (an old note)", async () => {

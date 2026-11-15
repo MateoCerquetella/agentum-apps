@@ -7,7 +7,9 @@ them.
 ## Build
 
 System packages (Arch names): `webkit2gtk-4.1`, `gtk3`,
-`libappindicator`, `librsvg`, `pkgconf`, `gcc`, `make`. `whisper-rs` builds
+`libappindicator`, `librsvg`, `pkgconf`, `gcc`, `make`, and
+`gst-plugins-base` plus `gst-plugins-good`: WebKitGTK plays recordings through
+GStreamer, and without them the player stays silent. `whisper-rs` builds
 whisper.cpp with CMake, and CMake is not part of the base image used here:
 
 ```bash
@@ -21,6 +23,25 @@ scripts/build-linux-sidecars.sh
 cargo build --release --manifest-path src-tauri/Cargo.toml \
   --features custom-protocol --bin eardrop
 ```
+
+### GPU transcription
+
+On the CPU every chunk costs a full 30 s Whisper window (about 14 s for
+`large-v3-turbo` on a Ryzen 7 3700X), so the live transcript falls behind the
+meeting. Build with Vulkan to run Whisper on the GPU; it needs the Vulkan
+headers, the loader and `glslc` (Arch: `vulkan-headers`, `vulkan-icd-loader`,
+`shaderc`), found through `VULKAN_SDK`:
+
+```bash
+VULKAN_SDK=/usr cargo build --release --manifest-path src-tauri/Cargo.toml \
+  --features custom-protocol,vulkan --bin eardrop
+```
+
+Whisper and the local LLM take turns on the GPU. A recording asks Ollama to
+unload the local LLM's model first, Whisper checks for free VRAM before it
+loads (a failed Vulkan allocation would abort the app) and uses the CPU when
+there is still no room, and Whisper is unloaded once the live transcript is
+done, so the LLM has the memory back for the title and summary.
 
 `scripts/build-linux-sidecars.sh` builds the two Rust sidecars and
 `eardrop-mcp`, then copies them into `src-tauri/binaries/` with the host triple
@@ -39,8 +60,20 @@ same JSON lines the Rust reader already consumes: `chunk`, `full_recording`,
 
 Both write 16 kHz mono 16-bit WAVs: `mic-chunk-NNNN.wav` / `mic-full.wav` and
 the same for `sys`. Chunks rotate on 500 ms of silence after 1 s, or at 15 s.
-Silent chunks are deleted. `HUM_AUDIO_MIC` and `HUM_AUDIO_SYS` override the
-device names for tests.
+Silence is measured against the stream's own background (the quietest buffer of
+the last 3 s), because a desktop mic's hiss sits above the macOS sidecar's
+fixed threshold. Chunks without voice are deleted. `HUM_AUDIO_MIC` and
+`HUM_AUDIO_SYS` override the device names for tests.
+
+## Meeting detection
+
+`audio-capture mic-apps` prints `{"apps": [{"id", "name"}]}`: the apps recording
+from a microphone, from `pactl -f json list source-outputs`, leaving out
+captures of a monitor and this sidecar's own `parec`. The macOS sidecar answers
+the same command from Core Audio. `src-tauri/src/meeting.rs` polls it every 3 s
+and posts "Meeting detected" (Start recording) or, during a recording, "Meeting
+ended" (Stop recording). Buttons on Linux go through `notify-send` from
+libnotify 0.8 or later.
 
 ## Diarization
 

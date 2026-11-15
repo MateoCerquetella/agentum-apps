@@ -4,7 +4,7 @@ import { PanelLeft } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { Toaster } from "./Toaster";
-import { Updater } from "./Updater";
+import { MeetingBanner } from "./MeetingBanner";
 import { CaptureIndicator, indicatorState } from "./RecordingBar";
 import { useCaptureElapsed } from "../lib/captureClock";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -109,7 +109,7 @@ export function Layout() {
         </ErrorBoundary>
       </main>
       <Toaster />
-      <Updater />
+      <MeetingBanner />
       {!onCaptureNote && (
         <CaptureIndicator
           variant="compact"

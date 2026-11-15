@@ -730,7 +730,7 @@ mod tests {
         assert!(headers.starts_with("post /hook?"));
         assert!(headers.contains("authorization: bearer test-token"));
         assert!(headers.contains("content-type: application/json"));
-        assert!(headers.contains("user-agent: humla/"));
+        assert!(headers.contains("user-agent: eardrop/"));
         assert_eq!(serde_json::from_str::<Value>(body).unwrap(), payload);
     }
 

@@ -13,6 +13,7 @@ mod presets;
 mod wav;
 mod recording;
 mod menubar;
+mod meeting;
 mod deep_link;
 #[cfg(target_os = "macos")]
 mod notifications;
@@ -117,7 +118,6 @@ where
 {
     tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         // Menu-bar mode (#21). No shortcut is declared here — the accelerator
@@ -336,6 +336,7 @@ where
                 }
             };
             menubar::present_at_launch(app.handle(), tray_installed);
+            meeting::spawn(app.handle());
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 app.manage(deep_link::Held::default());
@@ -431,6 +432,7 @@ where
             commands::delete_stored_audio,
             commands::note_diagnostics_files,
             commands::note_playback_path,
+            commands::playback_supported,
             commands::note_sessions,
             commands::notes_with_recordings,
             commands::note_session_playback_path,

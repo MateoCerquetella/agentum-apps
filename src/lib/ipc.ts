@@ -499,6 +499,9 @@ export const ipc = {
     invoke<string[]>("note_diagnostics_files", { noteId }),
   notePlaybackPath: (noteId: string) =>
     invoke<string | null>("note_playback_path", { noteId }),
+  // Whether this device can play a recording in the window at all (on Linux,
+  // GStreamer's playback plugins are installed).
+  playbackSupported: () => invoke<boolean>("playback_supported"),
   // Recording sessions (#16): list a note's takes, and resolve a specific
   // take's playback.wav for the session-switched player.
   noteSessions: (noteId: string) =>
@@ -1148,6 +1151,15 @@ export function onNotesChanged(cb: () => void): Promise<UnlistenFn> {
 // fires.) See `resolveHotkeyAction` and `src-tauri/src/menubar.rs`.
 export function onToggleRecord(cb: () => void): Promise<UnlistenFn> {
   return listen("menubar://toggle-record", () => cb());
+}
+
+// Meeting detection (src-tauri/src/meeting.rs): the app holding the microphone,
+// null once it lets go, and a click on the "Meeting detected" notification.
+export function onMeetingDetected(cb: (app: string | null) => void): Promise<UnlistenFn> {
+  return listen<{ app: string | null }>("meeting_detected", (e) => cb(e.payload.app));
+}
+export function onMeetingStart(cb: () => void): Promise<UnlistenFn> {
+  return listen("meeting_start", () => cb());
 }
 
 // Coarse sync state from the cloud worker, for the sidebar indicator.
