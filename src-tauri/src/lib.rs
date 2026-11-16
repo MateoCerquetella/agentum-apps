@@ -394,7 +394,6 @@ where
             commands::webhook_set_endpoint,
             commands::webhook_destination,
             commands::webhook_send_note,
-            commands::telemetry_event,
             commands::cloud_status,
             commands::cloud_configure,
             commands::cloud_login,

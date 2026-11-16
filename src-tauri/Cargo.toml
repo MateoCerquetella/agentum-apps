@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 # cloud-sync joins this package's workspace as a sibling member so the live sync
 # engine builds from source in-tree (it was extracted from the private
-# humla-cloud repo when the client was consolidated into the public app). Its
+# eardrop-cloud repo when the client was consolidated into the public app). Its
 # rusqlite is pinned to 0.32 to match the core — the Arc<Mutex<Connection>>
 # handed across the sync seam must unify to the same concrete type.
 #
@@ -95,7 +95,7 @@ tar = "0.4"
 flate2 = "1"
 sha2 = "0.10"
 base64 = "0.22"
-# `humla://` links. Same minor as `@tauri-apps/plugin-deep-link` in package.json.
+# `eardrop://` links. Same minor as `@tauri-apps/plugin-deep-link` in package.json.
 tauri-plugin-deep-link = "~2.4"
 # Kept recordings are stored compressed (kept_audio.rs): the mic and call audio
 # as FLAC (flacenc writes, claxon reads, both pure Rust), the playback mix as

@@ -13,14 +13,14 @@
      dark. No new hue enters the theme. The speaker/status hues stay chromatic
      because they encode meaning, not brand.
 
-   SF Pro is not bundled — it's requested through the system stack, which
-   resolves to SF Pro on macOS (Humla is macOS-only) and degrades to the
-   platform sans anywhere else. DM Mono IS bundled, via @fontsource.
+   SF Pro is not bundled: it comes from the system stack on a Mac. Elsewhere
+   the sans is Inter, bundled, since a platform's own sans can be anything.
+   DM Mono IS bundled, via @fontsource.
    ========================================================================== */
 
 [data-palette="graphite"] {
   /* --- shape: typeface ------------------------------------------------- */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-code: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace; /* recipe */
 
   /* --- shape: type scale ----------------------------------------------- */

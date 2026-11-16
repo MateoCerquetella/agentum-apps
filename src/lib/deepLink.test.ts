@@ -45,7 +45,7 @@ describe("parseDeepLink", () => {
   });
 
   it("rejects anything that isn't an eardrop link", () => {
-    expect(parseDeepLink("https://humla.team/new-workspace?source=web")).toBeNull();
+    expect(parseDeepLink("https://example.com/new-workspace?source=web")).toBeNull();
     expect(parseDeepLink("not a url")).toBeNull();
   });
 });

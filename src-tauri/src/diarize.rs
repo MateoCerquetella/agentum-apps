@@ -379,11 +379,11 @@ const NEMOTRON_MODELS_DIR: &str = "nemotron-3-diarization";
 
 /// The sidecar names its warm marker for the process that warmed it, so every
 /// identity's marker goes: the failure is this Mac's, not one build's.
-const WARM_MARKER_PREFIX: &str = ".humla-warm-";
+const WARM_MARKER_PREFIX: &str = ".eardrop-warm-";
 
 /// The sidecar's record of a failed warm-up. It stays, so after a restart the
 /// launch re-warm leaves the model for Settings rather than retrying it.
-const WARM_FAILED_MARKER_PREFIX: &str = ".humla-warm-failed-";
+const WARM_FAILED_MARKER_PREFIX: &str = ".eardrop-warm-failed-";
 
 fn withdraw_warm_markers(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -502,10 +502,10 @@ pub async fn embed_spans(app: &AppHandle, wav: &Path, spans_ms: &[(u64, u64)]) -
 }
 
 /// The sidecar's own error line out of its stderr, which FluidAudio fills with
-/// logging, so the sidecar tags that line `humla-error:`. An untagged failure
+/// logging, so the sidecar tags that line `eardrop-error:`. An untagged failure
 /// (a crash) gives its last line and how the process exited.
 fn sidecar_error(stderr: &str, exit: impl std::fmt::Display) -> String {
-    const TAG: &str = "humla-error:";
+    const TAG: &str = "eardrop-error:";
     let tagged = stderr
         .lines()
         .filter_map(|l| l.strip_prefix(TAG))
@@ -1099,14 +1099,14 @@ mod tests {
 
     #[test]
     fn payload_errors_when_no_array_present() {
-        assert!(parse_segment_payload("humla-error: something went wrong\n").is_err());
+        assert!(parse_segment_payload("eardrop-error: something went wrong\n").is_err());
     }
 
     #[test]
     fn sidecar_error_is_the_tagged_line_not_fluidaudios_logging() {
         let stderr = "[Profiling] load 0.8 s\n\
             download error: Error Domain=com.apple.CoreML Code=1 \"Output backing …\"\n\
-            humla-error: Output backing for feature named 'speaker_preds' is not compatible\n\
+            eardrop-error: Output backing for feature named 'speaker_preds' is not compatible\n\
             [Profiling] teardown\n";
         assert_eq!(
             sidecar_error(stderr, "exit status: 1"),
@@ -1126,7 +1126,7 @@ mod tests {
     #[test]
     fn an_empty_tagged_line_is_not_a_message() {
         assert_eq!(
-            sidecar_error("loading\nhumla-error: \n", "exit status: 1"),
+            sidecar_error("loading\neardrop-error: \n", "exit status: 1"),
             "loading (speaker-diarize exit status: 1)"
         );
     }
@@ -1423,18 +1423,18 @@ mod tests {
     fn withdrawing_readiness_removes_every_warm_marker_and_nothing_else() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
-        for marker in [".humla-warm-so.eardrop.app", ".humla-warm-speaker-diarize-aarch64-apple-darwin"] {
+        for marker in [".eardrop-warm-so.eardrop.app", ".eardrop-warm-speaker-diarize-aarch64-apple-darwin"] {
             std::fs::write(dir.join(marker), "v2 monolithic/v2\n").unwrap();
         }
-        std::fs::write(dir.join(".humla-warm-failed-so.eardrop.app"), "v2 monolithic/v2\nno ANE\n").unwrap();
+        std::fs::write(dir.join(".eardrop-warm-failed-so.eardrop.app"), "v2 monolithic/v2\nno ANE\n").unwrap();
         std::fs::write(dir.join(".weights-version"), "2\n").unwrap();
         std::fs::create_dir_all(dir.join("monolithic/v2")).unwrap();
 
         withdraw_warm_markers(dir);
 
-        assert!(!dir.join(".humla-warm-so.eardrop.app").exists());
-        assert!(!dir.join(".humla-warm-speaker-diarize-aarch64-apple-darwin").exists());
-        assert!(dir.join(".humla-warm-failed-so.eardrop.app").exists());
+        assert!(!dir.join(".eardrop-warm-so.eardrop.app").exists());
+        assert!(!dir.join(".eardrop-warm-speaker-diarize-aarch64-apple-darwin").exists());
+        assert!(dir.join(".eardrop-warm-failed-so.eardrop.app").exists());
         assert!(dir.join(".weights-version").exists());
         assert!(dir.join("monolithic/v2").exists());
     }

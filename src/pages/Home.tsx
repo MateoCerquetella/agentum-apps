@@ -5,7 +5,7 @@ import { ipc } from "../lib/ipc";
 import { useNotesStore } from "../lib/store";
 import { NemotronOffer } from "../components/NemotronOffer";
 import { ReleaseNotes } from "../components/ReleaseNotes";
-import humlaIcon from "../../src-tauri/icons/icon.png";
+import eardropIcon from "../../src-tauri/icons/icon.png";
 
 export function Home() {
   const navigate = useNavigate();
@@ -32,7 +32,7 @@ export function Home() {
         <div className="home-welcome">
           <div className="flex flex-col items-center gap-3">
             <img
-              src={humlaIcon}
+              src={eardropIcon}
               alt="Eardrop"
               width={72}
               height={72}

@@ -1,4 +1,4 @@
-//! Linux capture sidecar for Humla.
+//! Linux capture sidecar for Eardrop.
 //!
 //! Speaks the same JSON-lines protocol as the macOS Swift sidecar: `chunk`,
 //! `full_recording`, `heartbeat`, `paused`, `resumed`, `error`, `stopped` on
@@ -68,7 +68,7 @@ fn emit(value: serde_json::Value) {
 
 fn emit_error(message: impl AsRef<str>) {
     let message = message.as_ref();
-    eprintln!("humla-error: {message}");
+    eprintln!("eardrop-error: {message}");
     emit(serde_json::json!({"event": "error", "message": message}));
 }
 

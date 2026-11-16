@@ -145,18 +145,18 @@ pub fn active_workspace(conn: &Connection) -> String {
 
 /// The app's database, at the same path the app itself uses.
 ///
-/// In DEBUG builds only, `HUMLA_DB_PATH` overrides it, which is what makes the binary
+/// In DEBUG builds only, `EARDROP_DB_PATH` overrides it, which is what makes the binary
 /// testable by hand against a scratch library instead of the user's real one. It is
 /// compiled out of release builds on purpose: this server's entire authorization
 /// story is filesystem permissions on the application-support directory, and an env
 /// var that repoints a shipped binary at an arbitrary SQLite file is a way around
 /// that — anything able to set the environment of the process a client spawns could
 /// serve a library the user never consented to, under Eardrop's name. Same shape and
-/// same reasoning as `commands::cloud_auth::dev_account`, whose `HUMLA_DEV_SYNC_EMAIL` /
-/// `HUMLA_DEV_SYNC_PASSWORD` are debug-only for the equivalent reason.
+/// same reasoning as `commands::cloud_auth::dev_account`, whose `EARDROP_DEV_SYNC_EMAIL` /
+/// `EARDROP_DEV_SYNC_PASSWORD` are debug-only for the equivalent reason.
 pub fn db_path() -> Option<PathBuf> {
     #[cfg(debug_assertions)]
-    if let Some(p) = std::env::var_os("HUMLA_DB_PATH") {
+    if let Some(p) = std::env::var_os("EARDROP_DB_PATH") {
         return Some(PathBuf::from(p));
     }
     // Tauri's `app_data_dir` on macOS is ~/Library/Application Support/<bundle id>.
@@ -250,12 +250,12 @@ mod tests {
     fn the_database_path_override_exists_only_in_debug_builds() {
         // SAFETY: single-threaded within this test, and the var is removed again
         // before it returns so no other test can observe it.
-        unsafe { std::env::set_var("HUMLA_DB_PATH", "/tmp/humla-scratch.sqlite") };
+        unsafe { std::env::set_var("EARDROP_DB_PATH", "/tmp/eardrop-scratch.sqlite") };
         let overridden = db_path();
-        unsafe { std::env::remove_var("HUMLA_DB_PATH") };
+        unsafe { std::env::remove_var("EARDROP_DB_PATH") };
 
         if cfg!(debug_assertions) {
-            assert_eq!(overridden, Some(PathBuf::from("/tmp/humla-scratch.sqlite")));
+            assert_eq!(overridden, Some(PathBuf::from("/tmp/eardrop-scratch.sqlite")));
         } else {
             let real = db_path().expect("a data directory");
             assert_eq!(overridden.as_ref(), Some(&real), "the override survived into release");

@@ -18,8 +18,11 @@
     "release": "scripts/release.sh"
   },
   "dependencies": {
+    "@fontsource/chakra-petch": "^5.2.0",
     "@fontsource/dm-mono": "^5.3.0",
     "@fontsource/hanken-grotesk": "^5.2.8",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.2.0",
     "@radix-ui/react-dropdown-menu": "^2.1.24",
     "@radix-ui/react-popover": "^1.1.23",
     "@radix-ui/react-select": "^2.3.7",
@@ -44,9 +47,7 @@
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^2.6.0",
     "tippy.js": "^6.3.7",
-    "zustand": "^5.0.2",
-    "@fontsource/chakra-petch": "^5.2.0",
-    "@fontsource/jetbrains-mono": "^5.2.0"
+    "zustand": "^5.0.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -68,5 +69,5 @@
     "vite": "^6.0.5",
     "vitest": "^4.1.8"
   },
-  "description": "Eardrop \u2014 personal meeting notes that remember what was said"
+  "description": "Eardrop — personal meeting notes that remember what was said"
 }

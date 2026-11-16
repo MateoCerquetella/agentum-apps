@@ -54,6 +54,7 @@ import { TranscriptionStep } from "./pages/onboarding/steps/Transcription";
 import { STEP_ORDER, type StepContext, type StepId } from "./pages/onboarding/types";
 import type { DiarizeEngine, ProviderConfig, RecordingStatus, Step, TimelineEntry } from "./lib/ipc";
 import { DEMO_CLIENTS, DEMO_FOLDERS, demoNotes } from "./test/noteLibrary";
+import { README_CLIENTS, README_FOLDERS, README_NOTE_ID, readmeNotes } from "./test/readmeLibrary";
 import { DEMO_RECOVERY_CODES, DEMO_TWO_FACTOR_SETUP } from "./test/twoFactorFixtures";
 // Mirrors src/main.tsx — every theme's typeface, so a scenario reviewed under
 // `?palette=<id>` renders in that design's face rather than falling back.
@@ -62,6 +63,10 @@ import "@fontsource/hanken-grotesk/500.css";
 import "@fontsource/hanken-grotesk/600.css";
 import "@fontsource/hanken-grotesk/700.css";
 import "@fontsource/dm-mono/400.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
 // Wrayth display + data faces, self-hosted like the rest.
 import "@fontsource/chakra-petch/400.css";
 import "@fontsource/chakra-petch/500.css";
@@ -374,7 +379,7 @@ function noteShareCase(owner: string, isPrivate: boolean, sharedWith: string[]):
         ...DISCONNECTED,
         configured: true,
         logged_in: true,
-        base_url: "https://sync.humla.team",
+        base_url: "https://sync.example.com",
         user: { id: "u1", email: "michael@example.no", name: "Michael Wilhelmsen", verified: true },
         current_workspace: ws,
         workspaces: [ws],
@@ -474,7 +479,7 @@ function integrationsCase(enabled: boolean, webhook = false): Scenario {
     ipc: {
       mcp_server_path: () => "/Applications/Eardrop.app/Contents/MacOS/eardrop-mcp",
       webhook_get_endpoint: () => ({
-        url: "https://hooks.example.com/humla/ingest",
+        url: "https://hooks.example.com/eardrop/ingest",
         headers: ["Authorization"],
       }),
       webhook_set_endpoint: () => undefined,
@@ -616,7 +621,7 @@ function exportCase(): Scenario {
   return {
     wrap: (node) => <MemoryRouter>{node}</MemoryRouter>,
     render: () => (
-      <ExportModal note={note} open onClose={() => {}} onCreateTeam={() => {}} flushEdits={async () => {}} />
+      <ExportModal note={note} open onClose={() => {}} flushEdits={async () => {}} />
     ),
     ipc: { export_note: () => undefined },
   };
@@ -900,7 +905,7 @@ function workspaceCase(stage: "connect" | "auth" | "name" | "trial" | "invite"):
     ...DISCONNECTED,
     configured: true,
     logged_in: true,
-    base_url: "https://sync.humla.team",
+    base_url: "https://sync.example.com",
     user: { id: "u1", email: "michael@example.no", name: "Michael", verified: true },
     billing_enabled: true,
     seat_price_cents: 500,
@@ -1752,6 +1757,35 @@ const CASES: Record<string, Scenario> = {
   pins: chatPinsCase(true),
   "pins-none": chatPinsCase(false),
 
+  // --- The README's screenshots: an English library, the grid and one note
+  // with its summary open. Render in each theme with ?palette=&theme=.
+  "readme-notes": {
+    route: "/all-notes",
+    render: () => null, // unused — `route` renders the app
+    ipc: {
+      notes_list: () => readmeNotes(),
+      folders_list: () => README_FOLDERS,
+      clients_list: () => README_CLIENTS,
+      notes_with_recordings: () => ["r1", "r2", "r3", "r4", "r5"],
+    },
+  },
+  "readme-note": {
+    route: `/note/${README_NOTE_ID}`,
+    render: () => null, // unused — `route` renders the app
+    ipc: {
+      notes_list: () => readmeNotes(),
+      notes_get: () => readmeNotes().find((n) => n.id === README_NOTE_ID),
+      folders_list: () => README_FOLDERS,
+      clients_list: () => README_CLIENTS,
+      note_timeline: () => [],
+      note_sessions: () => [],
+    },
+    seed: () => {
+      localStorage.setItem("eardrop.panelOpen", "true");
+      localStorage.setItem("eardrop.panelWidth", "520");
+    },
+  },
+
   notes: {
     route: "/all-notes",
     render: () => null, // unused — `route` renders the app
@@ -1779,13 +1813,13 @@ const CASES: Record<string, Scenario> = {
       cloud_status: () => ({
         ...DISCONNECTED,
         logged_in: true,
-        user: { id: "u-me", email: "michael@humla.no", name: "Michael", verified: true },
+        user: { id: "u-me", email: "michael@example.com", name: "Michael", verified: true },
         current_workspace: MOCK_WORKSPACE,
         workspaces: [MOCK_WORKSPACE],
       }),
       cloud_workspace_members: () => [
-        { id: "u-me", email: "michael@humla.no", name: "Michael", role: "owner" },
-        { id: "u-hege", email: "hege@humla.no", name: "Hege Nordvik", role: "member" },
+        { id: "u-me", email: "michael@example.com", name: "Michael", role: "owner" },
+        { id: "u-hege", email: "hege@example.com", name: "Hege Nordvik", role: "member" },
       ],
     },
   },
@@ -1928,7 +1962,7 @@ const CASES: Record<string, Scenario> = {
       cloud_status: () => ({
         ...DISCONNECTED,
         configured: true,
-        base_url: "https://sync.humla.team",
+        base_url: "https://sync.example.com",
         signed_out_email: "m@example.no",
       }),
       cloud_login: () => ({ step: "two_factor" }),
@@ -1961,7 +1995,7 @@ function twoFactorIpc(enabled: boolean) {
       ...DISCONNECTED,
       configured: true,
       logged_in: true,
-      base_url: "https://sync.humla.team",
+      base_url: "https://sync.example.com",
       user: { id: "u1", email: "m@example.no", name: "Michael", verified: true },
       current_workspace: acme,
       workspaces: [acme],
@@ -2064,7 +2098,7 @@ const onboardingCanvas = (node: React.ReactNode) => (
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <div className="relative h-screen w-full flex flex-col bg-[var(--color-canvas)]">
-      <p hidden={which === "home"} className="pt-4 text-center text-xs text-[var(--color-text-muted)]">
+      <p hidden={which === "home" || params.has("bare")} className="pt-4 text-center text-xs text-[var(--color-text-muted)]">
         mock case: <code>{which}</code> — {Object.keys(CASES).join(" · ")}
       </p>
       {scenario.route ? (

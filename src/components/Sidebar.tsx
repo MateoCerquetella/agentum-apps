@@ -19,7 +19,6 @@ import { ipc, type Folder, type Note } from "../lib/ipc";
 import { cn } from "../lib/cn";
 import { ContextMenu, ContextMenuItem } from "./ContextMenu";
 import { Modal } from "../pages/settings/components/Modal";
-import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { SetupNag } from "./SetupNag";
 import { ImportDialog } from "./ImportDialog";
 import { ChatConversations } from "./ChatConversations";
@@ -195,8 +194,6 @@ export function Sidebar({ onCollapse }: { onCollapse: () => void }) {
           <ChevronLeft size={16} strokeWidth={1.5} />
         </button>
       </div>
-
-      <WorkspaceSwitcher />
 
       {/* .nd-bar owns height, side padding and radius — graphite's recipe names
           all three for a bar, and they differ from its nav rows. */}

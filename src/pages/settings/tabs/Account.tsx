@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Cloud, CloudOff, LogOut } from "lucide-react";
-import { cloudApi, useCloudStore, HUMLA_CLOUD_URL } from "../../../lib/cloud";
+import { cloudApi, useCloudStore, HOSTED_SYNC_URL } from "../../../lib/cloud";
 import { useCloudSignIn } from "../../../lib/useCloudSignIn";
 import { TwoFactorCodeForm } from "../../../components/TwoFactorCodeForm";
 import { TwoFactorSection } from "./TwoFactor";
@@ -60,7 +60,7 @@ export function AccountTab({ s, update }: Pick<SettingsHook, "s" | "update">) {
     try {
       // Don't mirror the URL into the self-hosted input — that field is for
       // custom servers only; the hosted URL showing up there reads as a bug.
-      await cloudApi.configure(HUMLA_CLOUD_URL);
+      await cloudApi.configure(HOSTED_SYNC_URL);
       await refresh();
     } catch (e) {
       setError(String(e));

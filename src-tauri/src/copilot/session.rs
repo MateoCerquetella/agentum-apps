@@ -586,11 +586,11 @@ mod tests {
     }
 
     /// Against the real CLI and account; spends Copilot requests. Run with
-    /// `HUMLA_COPILOT_TOKEN=$(gh auth token) cargo test --lib copilot_live -- --ignored`.
+    /// `EARDROP_COPILOT_TOKEN=$(gh auth token) cargo test --lib copilot_live -- --ignored`.
     #[tokio::test]
     #[ignore]
     async fn copilot_live() {
-        let token = std::env::var("HUMLA_COPILOT_TOKEN").expect("HUMLA_COPILOT_TOKEN");
+        let token = std::env::var("EARDROP_COPILOT_TOKEN").expect("EARDROP_COPILOT_TOKEN");
         let cli = super::super::cli::locate(&std::env::temp_dir()).await.expect("a Copilot CLI");
         let rt = Runtime::default();
         let client = rt.client(&cli, &token).await.unwrap();

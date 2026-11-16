@@ -56,8 +56,8 @@ pub struct LoginShell {
     pub npm_prefix: Option<String>,
 }
 
-const PATH_MARK: &str = "__HUMLA_PATH__";
-const NPM_MARK: &str = "__HUMLA_NPM__";
+const PATH_MARK: &str = "__EARDROP_PATH__";
+const NPM_MARK: &str = "__EARDROP_NPM__";
 
 impl LoginShell {
     /// Read the shell's answer between markers, ignoring whatever the
@@ -345,13 +345,13 @@ mod tests {
 
     #[test]
     fn the_login_shell_answer_is_read_between_its_markers() {
-        let out = "Last login: Tue\nwelcome!\n__HUMLA_PATH__/a:/b__HUMLA_PATH____HUMLA_NPM__/Users/u/.hermes/node__HUMLA_NPM__";
+        let out = "Last login: Tue\nwelcome!\n__EARDROP_PATH__/a:/b__EARDROP_PATH____EARDROP_NPM__/Users/u/.hermes/node__EARDROP_NPM__";
         assert_eq!(
             LoginShell::parse(out),
             Some(LoginShell { path: "/a:/b".into(), npm_prefix: Some("/Users/u/.hermes/node".into()) })
         );
         assert_eq!(
-            LoginShell::parse("__HUMLA_PATH__/a__HUMLA_PATH____HUMLA_NPM____HUMLA_NPM__"),
+            LoginShell::parse("__EARDROP_PATH__/a__EARDROP_PATH____EARDROP_NPM____EARDROP_NPM__"),
             Some(LoginShell { path: "/a".into(), npm_prefix: None })
         );
         assert_eq!(LoginShell::parse("zsh: no such file"), None);

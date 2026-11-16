@@ -22,7 +22,7 @@ function open(role: CloudRole, plan: PlanStatus) {
     cloud_status: () => ({
       configured: true,
       logged_in: true,
-      base_url: "https://sync.humla.team",
+      base_url: "https://sync.example.com",
       user: { id: "u1", email: "m@example.no", name: "Michael", verified: true },
       current_workspace: ws,
       workspaces: [ws],

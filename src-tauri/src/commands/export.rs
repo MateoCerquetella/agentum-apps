@@ -258,7 +258,7 @@ pub(crate) fn write_note_audio(sources: &[PathBuf], format: AudioFormat, dest: &
     if sources.is_empty() {
         return Err("This note has no audio stored on this device.".into());
     }
-    let scratch = Scratch(std::env::temp_dir().join(format!("humla-audio-{}", uuid::Uuid::new_v4())));
+    let scratch = Scratch(std::env::temp_dir().join(format!("eardrop-audio-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir_all(&scratch.0).map_err(|e| format!("prepare audio: {e}"))?;
     // Takes stored as Opus are joined from decoded copies, gone with `copies`.
     let copies = sources

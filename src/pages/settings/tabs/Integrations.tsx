@@ -46,9 +46,9 @@ export function IntegrationsSection({
   }, []);
 
   // Quoted, because an .app lives under a path with a space in it.
-  const claudeCode = path ? `claude mcp add --scope user humla -- "${path}"` : "";
+  const claudeCode = path ? `claude mcp add --scope user eardrop -- "${path}"` : "";
   const codex = path
-    ? `[mcp_servers.humla]\ncommand = "${path}"`
+    ? `[mcp_servers.eardrop]\ncommand = "${path}"`
     : "";
 
   return (

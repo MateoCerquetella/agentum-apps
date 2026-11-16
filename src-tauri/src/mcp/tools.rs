@@ -2,7 +2,7 @@
 //! and one seam — [`execute`] — that every one of them passes through.
 //!
 //! Deliberately a PARALLEL module to `chat::tools`, not a reuse of it. The chat
-//! surface is pinned pairwise against `humla-cloud/chat-service/src/tools.ts`, and
+//! surface is pinned pairwise against `eardrop-cloud/chat-service/src/tools.ts`, and
 //! its descriptions are terse on purpose because small local models re-litigate
 //! long ones. MCP wants the opposite — richer descriptions for capable agents — a
 //! `language` field, and tools the chat loop has no use for. Reusing the chat specs

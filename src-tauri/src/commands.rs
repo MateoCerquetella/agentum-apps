@@ -45,7 +45,6 @@ mod permissions;
 mod settings;
 mod summary;
 mod summary_prompts;
-mod telemetry;
 mod title;
 mod transcription_config;
 mod webhook;
@@ -66,7 +65,6 @@ pub use notes::*;
 pub use permissions::*;
 pub use settings::*;
 pub use summary::*;
-pub use telemetry::*;
 pub use title::*;
 pub use summary_prompts::*;
 pub use transcription_config::*;
@@ -2090,7 +2088,7 @@ struct CancelledMicWav(PathBuf);
 impl CancelledMicWav {
     async fn write(samples: &[i16]) -> anyhow::Result<Self> {
         // Held before the write, so a half-written file is removed too.
-        let wav = Self(std::env::temp_dir().join(format!("humla-echo-{}.wav", uuid::Uuid::new_v4())));
+        let wav = Self(std::env::temp_dir().join(format!("eardrop-echo-{}.wav", uuid::Uuid::new_v4())));
         wav::write_i16_mono_16k(&wav.0, samples).await?;
         Ok(wav)
     }
@@ -2726,7 +2724,7 @@ pub async fn recording_start(
     let stderr = child.stderr.take().ok_or("no stderr")?;
 
     // Drain stderr in the background so the pipe never fills. Only the
-    // sidecar's own `humla-error:`-prefixed lines get surfaced to the
+    // sidecar's own `eardrop-error:`-prefixed lines get surfaced to the
     // user as a recording_error toast — anything else is treated as
     // dev-time diagnostic noise and only mirrored to our own stderr.
     // Without this filter, the Swift side's verbose `scstream: …`
@@ -2742,7 +2740,7 @@ pub async fn recording_start(
                 let trimmed = line.trim();
                 if trimmed.is_empty() { continue; }
                 eprintln!("audio-capture stderr: {trimmed}");
-                if let Some(msg) = trimmed.strip_prefix("humla-error: ") {
+                if let Some(msg) = trimmed.strip_prefix("eardrop-error: ") {
                     let _ = app_err.emit("recording_error", ErrorPayload {
                         note_id: Some(note_id_err.clone()),
                         message: format!("audio-capture: {msg}"),
@@ -4045,7 +4043,7 @@ pub async fn import_audio(
     let stdout = child.stdout.take().ok_or("no stdout")?;
     let stderr = child.stderr.take().ok_or("no stderr")?;
 
-    // Drain stderr (same humla-error filter as recording_start).
+    // Drain stderr (same eardrop-error filter as recording_start).
     {
         let app_err = app.clone();
         let note_id_err = note_id.clone();
@@ -4055,7 +4053,7 @@ pub async fn import_audio(
                 let trimmed = line.trim();
                 if trimmed.is_empty() { continue; }
                 eprintln!("audio-capture(import) stderr: {trimmed}");
-                if let Some(msg) = trimmed.strip_prefix("humla-error: ") {
+                if let Some(msg) = trimmed.strip_prefix("eardrop-error: ") {
                     let _ = app_err.emit("recording_error", ErrorPayload {
                         note_id: Some(note_id_err.clone()),
                         message: format!("audio-capture: {msg}"),
@@ -4582,7 +4580,7 @@ async fn replay_retained_stream(
     sink: &Arc<CaptureSink>,
 ) -> Result<(), String> {
     let temp_dir = std::env::temp_dir().join(format!(
-        "humla-replay-{}-{}",
+        "eardrop-replay-{}-{}",
         note_id,
         uuid::Uuid::new_v4()
     ));
@@ -4613,7 +4611,7 @@ async fn replay_retained_stream(
                     continue;
                 }
                 eprintln!("audio-capture(replay) stderr: {trimmed}");
-                if let Some(msg) = trimmed.strip_prefix("humla-error: ") {
+                if let Some(msg) = trimmed.strip_prefix("eardrop-error: ") {
                     let _ = app_err.emit("recording_error", ErrorPayload {
                         note_id: Some(note_id_err.clone()),
                         message: format!("audio-capture: {msg}"),
@@ -6271,7 +6269,7 @@ pub(crate) struct UnifyCosts {
 /// Re-diarize clicks — never write to and `remove_dir_all` each other's concat
 /// files (a mid-read truncation that silently produced wrong unified labels).
 fn unify_scratch_dir(note_id: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("humla-unify-{note_id}-{}", uuid::Uuid::new_v4()))
+    std::env::temp_dir().join(format!("eardrop-unify-{note_id}-{}", uuid::Uuid::new_v4()))
 }
 
 /// Get (or lazily create) the per-note unify lock. Same note → same `Arc`, so

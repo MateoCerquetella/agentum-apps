@@ -473,7 +473,6 @@ export const ipc = {
   /** Report one anonymous milestone. Fire-and-forget: the backend gates on the
    *  setting and on a once-per-install marker, so callers may call it freely and
    *  never need to know whether anything was sent. */
-  telemetryEvent: (event: string) => invoke<void>("telemetry_event", { event }),
   /** The global record accelerator in force (`""` = off). */
   recordHotkeyGet: () => invoke<string>("record_hotkey_get"),
   /** Register `accel` (`""` clears) and persist it. Rejects when the OS refuses

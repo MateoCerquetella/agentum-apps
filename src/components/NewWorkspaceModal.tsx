@@ -10,7 +10,7 @@ import {
   Users,
 } from "lucide-react";
 import {
-  HUMLA_CLOUD_URL,
+  HOSTED_SYNC_URL,
   cloudApi,
   formatSeatPrice,
   useCloudStore,
@@ -190,7 +190,7 @@ function ConnectStage({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await cloudApi.configure(HUMLA_CLOUD_URL);
+      await cloudApi.configure(HOSTED_SYNC_URL);
       await refresh();
     } catch (e) {
       setError(String(e));

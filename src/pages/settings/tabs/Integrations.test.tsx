@@ -41,7 +41,7 @@ describe("the MCP integration switch", () => {
     // between a bundle and a dev build, which is why it comes from the backend.
     const claude = await screen.findByText(/claude mcp add/);
     expect(claude.textContent).toContain(PATH);
-    const codex = screen.getByText(/\[mcp_servers\.humla\]/);
+    const codex = screen.getByText(/\[mcp_servers\.eardrop\]/);
     expect(codex.textContent).toContain(PATH);
     // Quoted: an .app path contains a space, and an unquoted one silently
     // becomes two arguments.

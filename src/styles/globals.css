@@ -9,6 +9,7 @@
 @import "./themes/warm.css";
 @import "./themes/graphite.css";
 @import "./themes/wrayth.css";
+@import "./themes/macos.css";
 @import "./wrayth.css";
 
 /* The @theme block is Tailwind's utility generator, not the source of truth for

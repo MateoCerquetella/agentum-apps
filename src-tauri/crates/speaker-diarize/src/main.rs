@@ -1,4 +1,4 @@
-//! Linux speaker-diarize sidecar for Humla.
+//! Linux speaker-diarize sidecar for Eardrop.
 //!
 //! Same CLI and JSON contract as the macOS Swift sidecar: one WAV in, one
 //! array of {start_ms, end_ms, speaker_id} on stdout, plus status / download /
@@ -30,7 +30,7 @@ fn base_dir() -> PathBuf {
 }
 
 fn fail(message: impl AsRef<str>) -> ! {
-    eprintln!("humla-error: {}", message.as_ref());
+    eprintln!("eardrop-error: {}", message.as_ref());
     std::process::exit(1);
 }
 

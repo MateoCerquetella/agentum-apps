@@ -8,7 +8,6 @@ export type SectionId =
   | "transcription"
   | "summaries"
   | "chat"
-  | "account"
   | "general";
 
 export const SECTIONS: { id: SectionId; label: string }[] = [
@@ -16,13 +15,15 @@ export const SECTIONS: { id: SectionId; label: string }[] = [
   { id: "transcription", label: "Transcription" },
   { id: "summaries", label: "Summaries" },
   { id: "chat", label: "Chat" },
-  { id: "account", label: "Account" },
   { id: "general", label: "General" },
 ];
 
 const LEGACY_TAB_MAP: Record<string, SectionId> = {
   about: "general",
-  organization: "account",
+  // Team workspaces (Account, Organization) were removed with the hosted sync
+  // server; old links to them land on General.
+  account: "general",
+  organization: "general",
   keys: "transcription",
   summary: "summaries",
 };

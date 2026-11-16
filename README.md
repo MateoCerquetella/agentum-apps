@@ -1,34 +1,60 @@
 # Eardrop
 
-Personal meeting notes that remember what was said. A private fork of
-[Humla](https://github.com/michaelwilhelmsen/humla), restyled with Eardrop's
-Wrayth design and ported to Linux.
+Meeting notes that hear the call, know who said what, and never leave your
+computer. Eardrop runs on Linux and macOS.
 
-Eardrop records your microphone and the meeting's system audio as two tracks,
-transcribes them on-device, labels the speakers, and writes the note and summary
-after you stop.
+It records your microphone and the call's audio as two tracks and transcribes
+them on your own machine while you talk. After you stop, it works out who said
+what and writes the summary with your own local model.
 
-![Eardrop home](docs/screenshots/home.png)
+![A note with its summary](docs/screenshots/note-wrayth.png)
 
-![Speaker-labelled transcript](docs/screenshots/transcript.png)
+## What it does
 
-## What is different from Humla
+- **Notices your calls.** When Meet, Zoom or any other app takes the microphone,
+  a small prompt at the top of the screen offers to record. It can also start and
+  stop recording by itself.
+- **Shows the call as it happens.** A see-through box you can drag and resize
+  shows the live transcript. It names the people it already knows and pins the
+  action items and decisions as they come up. Hide it and it becomes a small tab
+  at the bottom of the screen.
+- **Knows who spoke.** Speakers are separated on the mic and the call audio
+  independently. Echo from your speakers is removed so it doesn't count as a
+  voice. Name someone once and Eardrop recognises them in later calls.
+- **Runs locally.** Transcription uses Whisper on the CPU or a Vulkan GPU.
+  Summaries, titles and chat use your own model through Ollama, or any provider
+  you choose. Chat searches your notes by meaning.
+- **Keeps recordings small.** The mic and call audio are stored lossless as
+  FLAC, so finding speakers again gives the same answer. The mix you listen to
+  is stored as Opus. An hour of a call takes about 113 MB instead of 346 MB.
 
-- **Wrayth design** — near-black circuit ground, red signal accent, Chakra Petch
-  and JetBrains Mono, hairline frames, sharp controls. It is the default theme;
-  Humla's warm and graphite themes are still in Settings.
-- **Linux recording** — a Rust `audio-capture` sidecar uses `parec` for the
-  default input and the default sink's monitor, and a Rust `speaker-diarize`
-  sidecar runs sherpa-onnx. Both keep the original sidecar JSON contracts.
-- **CPU Whisper** — `whisper-rs` builds without Metal and uses the machine's
-  cores for live transcription.
-- **Eardrop identity** — product name, bundle id `so.eardrop.app`, deep links,
-  icons and window titles.
+![The live transcript box](docs/screenshots/live-box.png)
+
+## Themes
+
+Four themes in Settings → General. Wrayth is the default.
+
+| Light | Dark |
+| --- | --- |
+| ![Warm, light](docs/screenshots/note-warm.png) | ![Wrayth, dark](docs/screenshots/note-wrayth.png) |
+| **Warm**: cream paper, Hanken Grotesk, gold accent | **Wrayth**: near-black circuit, red signal, Chakra Petch |
+
+**macOS** looks like a native Mac app: the system font, Apple's own colours and
+the blue accent. It has both a light and a dark mode, each AppKit's own.
+
+| macOS, light | macOS, dark |
+| --- | --- |
+| ![macOS, light](docs/screenshots/note-macos-light.png) | ![macOS, dark](docs/screenshots/note-macos-dark.png) |
+
+Graphite, a fourth theme in SF Pro on white with ink-coloured controls, is also
+in Settings.
+
+![The note library in the macOS theme](docs/screenshots/notes-macos-light.png)
 
 ## Share transcripts
 
-`scripts/share-transcripts/` exports every note to `~/Eardrop/transcripts` and
-serves it as a password-protected read-only web page through a Cloudflare
+`scripts/share-transcripts/` exports every note to `~/Eardrop/transcripts`. It
+serves them as a password-protected, read-only web page through a Cloudflare
 tunnel. The same folder can be synced into iCloud Drive on a Mac. See
 [scripts/share-transcripts/README.md](scripts/share-transcripts/README.md).
 
@@ -37,7 +63,7 @@ tunnel. The same folder can be synced into iCloud Drive on a Mac. See
 ### Linux
 
 Packages (Arch names): `webkit2gtk-4.1`, `gtk3`, `libappindicator`, `librsvg`,
-`pkgconf`, `gcc`, `make`, plus CMake for whisper.cpp.
+`pkgconf`, `gcc`, `make`, plus CMake for whisper.cpp and libopus.
 
 ```bash
 uv tool install cmake          # if cmake is not installed
@@ -49,7 +75,8 @@ cargo build --release --manifest-path src-tauri/Cargo.toml \
 cp src-tauri/binaries/*-x86_64-unknown-linux-gnu src-tauri/target/release/
 ```
 
-Run `src-tauri/target/release/eardrop` with the sidecars beside it. See
+Add `vulkan` to `--features` for GPU Whisper (needs `VULKAN_SDK`). Run
+`src-tauri/target/release/eardrop` with the sidecars beside it. See
 [docs/linux.md](docs/linux.md) for the capture and diarization details.
 
 ### macOS
@@ -62,11 +89,17 @@ scripts/build-mcp.sh
 pnpm tauri build
 ```
 
-The macOS build still uses the Swift sidecars and the original recording path.
-The upstream Developer ID is not included; sign with your own identity or build
-ad-hoc.
+The macOS build uses the Swift sidecars for capture and speaker detection.
+Sign it with your own Developer ID, or build it ad-hoc.
 
-## Credits
+## Privacy
 
-Humla is MIT-licensed and remains the source of the recording pipeline and the
-React UI. Eardrop's theme is derived from Earshot's Wrayth "Circuit" profile.
+Notes, audio, transcripts and voice prints stay in a local SQLite database and
+the app's data folder. Nothing is sent anywhere unless you pick a cloud provider
+for transcription, summaries or chat. Eardrop has no account, no sync server and
+no usage counters.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The Wrayth theme is derived from Earshot's Wrayth
+"Circuit" profile.

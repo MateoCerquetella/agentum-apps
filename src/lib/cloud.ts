@@ -10,11 +10,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SyncStatus } from "./ipc";
 
 /**
- * The hosted Eardrop Cloud endpoint — the one-click "Use Eardrop Cloud" button in
- * Account points here so downloaders don't have to know a URL. Set this to your
- * deployed server's address once Eardrop Cloud is live.
+ * No hosted sync server. Eardrop is local-only: the team workspaces, accounts
+ * and the server they synced through belonged to the app Eardrop was forked
+ * from, and were removed from the interface along with the connection to it.
+ * Empty, so nothing here can reach a server by default.
  */
-export const HUMLA_CLOUD_URL = "https://sync.humla.team";
+export const HOSTED_SYNC_URL = "";
 
 export type CloudRole = "owner" | "admin" | "member" | "viewer";
 export type PlanStatus = "active" | "trialing" | "past_due" | "canceled" | "none";
@@ -119,7 +120,7 @@ export type CloudStatus = {
   user: CloudUser | null;
   current_workspace: CloudWorkspace | null;
   workspaces: CloudWorkspace[];
-  /** True when the server enforces billing (humla-cloud); false on self-host. */
+  /** True when the server enforces billing (eardrop-cloud); false on self-host. */
   billing_enabled: boolean;
   /** Per-seat price in cents (Stripe unit_amount, e.g. 500 = $5.00). Absent on older servers. */
   seat_price_cents?: number | null;

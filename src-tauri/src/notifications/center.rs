@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn only_a_bundled_app_asks_macos() {
-        assert!(in_app_bundle(Path::new("/Applications/Eardrop.app/Contents/MacOS/humla")));
-        assert!(!in_app_bundle(Path::new("/Users/me/humla/src-tauri/target/debug/humla")));
+        assert!(in_app_bundle(Path::new("/Applications/Eardrop.app/Contents/MacOS/eardrop")));
+        assert!(!in_app_bundle(Path::new("/Users/me/eardrop/src-tauri/target/debug/eardrop")));
     }
 }

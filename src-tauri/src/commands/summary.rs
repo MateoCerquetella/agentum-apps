@@ -174,7 +174,7 @@ pub(super) fn resolve_provider(
             Ok(ResolvedProvider {
                 provider: id,
                 base_url,
-                api_key: "humla-local".into(),
+                api_key: "eardrop-local".into(),
                 model,
                 think,
                 copilot: None,

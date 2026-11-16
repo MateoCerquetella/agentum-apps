@@ -353,7 +353,7 @@ export function Note() {
     ? myWorkspaces.find((w) => w.id === draft.workspace_id)
     : undefined;
   const isViewer = noteWs?.role === "viewer";
-  // On humla-cloud, a workspace with no active/trialing subscription is read-only
+  // On eardrop-cloud, a workspace with no active/trialing subscription is read-only
   // until it's paid — the server blocks writes, so mirror that in the UI rather
   // than letting edits look saved locally but silently fail to sync.
   const lockedByPlan = billingEnabled && !!noteWs && !planIsLive(noteWs);
@@ -1985,7 +1985,6 @@ export function NoteToolbar({
   // as the read-only banner's in `Note` above: that one rescues the workspace a
   // note already belongs to and only exists when there is one, while the hint
   // only ever shows on Personal, where there is nothing to rescue.
-  const [teamHintOpen, setTeamHintOpen] = useState(false);
 
   async function record() {
     // Pre-flight: don't start a doomed recording when the pipeline isn't
@@ -2180,7 +2179,6 @@ export function NoteToolbar({
           open={exportOpen}
           onClose={() => setExportOpen(false)}
           flushEdits={flushEdits}
-          onCreateTeam={() => setTeamHintOpen(true)}
         />
       )}
       {note && (
@@ -2199,13 +2197,6 @@ export function NoteToolbar({
           flushEdits={flushEdits}
         />
       )}
-      {/* Outside the ExportModal above on purpose: the hint closes that modal on
-          its way here, which would take a sheet rendered inside it along. */}
-      <NewWorkspaceModal
-        open={teamHintOpen}
-        onClose={() => setTeamHintOpen(false)}
-        source="team_hint_export"
-      />
     </div>
   );
 }

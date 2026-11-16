@@ -43,6 +43,12 @@ export const PALETTE_REGISTRY = [
     description: "Eardrop's own: near-black circuit, red signal, Chakra Petch.",
     mode: "dark",
   },
+  {
+    id: "macos",
+    label: "macOS",
+    description: "A native Mac app: the system font, Apple's colours, blue accent.",
+    mode: "light",
+  },
 ] as const satisfies readonly PaletteDef[];
 
 export type Palette = (typeof PALETTE_REGISTRY)[number]["id"];

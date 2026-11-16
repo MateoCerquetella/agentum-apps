@@ -618,11 +618,11 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-"));
     }
 
-    /// Writes a sample to `$HUMLA_EXPORT_SAMPLE` for looking at by eye.
+    /// Writes a sample to `$EARDROP_EXPORT_SAMPLE` for looking at by eye.
     #[test]
     fn writes_a_sample_when_asked() {
-        let Ok(path) = std::env::var("HUMLA_EXPORT_SAMPLE") else { return };
-        let summary = "## Sammendrag\n\nTeamet gikk gjennom **eksportfunksjonen** og ble enige om å legge til *PDF* som eget format. Se [notatet](https://humla.team/notes) for detaljer.\n\n### Beslutninger\n\n- Ren tekst skal ikke inneholde Markdown-tegn\n- PDF bruker Hanken Grotesk\n  - med sidetall i bunnteksten\n  - og en tittel i toppen\n- Lanseres i `0.68`\n\n### Oppfølging\n\n1. Michael tester på en lang møtenotat\n2. Hege ser over typografien\n\n| Oppgave | Eier | Frist |\n|---|---|---|\n| Teksteksport | Michael | Fredag |\n| PDF-oppsett | Hege | Neste uke, etter gjennomgang med teamet |\n\n> Et sitat fra møtet som strekker seg over mer enn én linje for å vise at sitatstreken følger teksten nedover.\n\n```\nlet pdf = render_pdf(title, &sections)?;\n```\n\n---\n\nÆØÅ æøå — «sitat» – ferdig.";
+        let Ok(path) = std::env::var("EARDROP_EXPORT_SAMPLE") else { return };
+        let summary = "## Sammendrag\n\nTeamet gikk gjennom **eksportfunksjonen** og ble enige om å legge til *PDF* som eget format. Se [notatet](https://example.com/notes) for detaljer.\n\n### Beslutninger\n\n- Ren tekst skal ikke inneholde Markdown-tegn\n- PDF bruker Hanken Grotesk\n  - med sidetall i bunnteksten\n  - og en tittel i toppen\n- Lanseres i `0.68`\n\n### Oppfølging\n\n1. Michael tester på en lang møtenotat\n2. Hege ser over typografien\n\n| Oppgave | Eier | Frist |\n|---|---|---|\n| Teksteksport | Michael | Fredag |\n| PDF-oppsett | Hege | Neste uke, etter gjennomgang med teamet |\n\n> Et sitat fra møtet som strekker seg over mer enn én linje for å vise at sitatstreken følger teksten nedover.\n\n```\nlet pdf = render_pdf(title, &sections)?;\n```\n\n---\n\nÆØÅ æøå — «sitat» – ferdig.";
         let transcript: String = (0..60)
             .map(|i| match i % 3 {
                 0 => format!("Michael: Replikk {i}, der jeg forklarer hvordan eksporten skal fungere når notatet er langt.\n"),

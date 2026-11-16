@@ -359,7 +359,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
-    let tray = TrayIconBuilder::with_id("humla-tray")
+    let tray = TrayIconBuilder::with_id("eardrop-tray")
         .icon(icon_for(TrayGlyph::Idle).0)
         // Pure black plus this flag: a macOS template image is read through its
         // alpha channel only, and the system tints the glyph for the bar.
@@ -1078,15 +1078,15 @@ mod tests {
     fn a_login_item_refuses_a_path_that_wont_survive_the_session() {
         use std::path::Path;
         assert!(login_item_path_problem(Path::new(
-            "/Volumes/Eardrop/Eardrop.app/Contents/MacOS/humla"
+            "/Volumes/Eardrop/Eardrop.app/Contents/MacOS/eardrop"
         ))
         .is_some());
         assert!(login_item_path_problem(Path::new(
-            "/private/var/folders/x/T/AppTranslocation/ABC/d/Eardrop.app/Contents/MacOS/humla"
+            "/private/var/folders/x/T/AppTranslocation/ABC/d/Eardrop.app/Contents/MacOS/eardrop"
         ))
         .is_some());
         assert!(login_item_path_problem(Path::new(
-            "/Applications/Eardrop.app/Contents/MacOS/humla"
+            "/Applications/Eardrop.app/Contents/MacOS/eardrop"
         ))
         .is_none());
     }
@@ -1097,14 +1097,14 @@ mod tests {
 
     #[test]
     fn only_a_login_launch_starts_hidden() {
-        let exe = "/Applications/Eardrop.app/Contents/MacOS/humla";
+        let exe = "/Applications/Eardrop.app/Contents/MacOS/eardrop";
         assert!(starts_hidden(args(&[exe, LOGIN_LAUNCH_ARG]), true));
         assert!(!starts_hidden(args(&[exe]), true));
     }
 
     #[test]
     fn an_unfinished_onboarding_always_shows_the_window() {
-        let exe = "/Applications/Eardrop.app/Contents/MacOS/humla";
+        let exe = "/Applications/Eardrop.app/Contents/MacOS/eardrop";
         assert!(!starts_hidden(args(&[exe, LOGIN_LAUNCH_ARG]), false));
     }
 
