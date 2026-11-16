@@ -1,7 +1,7 @@
-//! The floating live transcript. A caption strip opens in the middle of the
-//! screen when recording starts and stays above the meeting app. Hide tucks it
-//! into a slim bar at the bottom, and the bar brings it back. Both go away when
-//! the recording stops. Driven from `commands::emit_phase`, the funnel every
+//! The floating live transcript. A see-through box opens in the middle of the
+//! screen when recording starts and stays above the meeting app; the user can
+//! drag it and resize it. Hide shrinks it to a small bar at the bottom, and the
+//! bar brings it back. Both go away when the recording stops. Driven from `commands::emit_phase`, the funnel every
 //! phase change goes through, as the tray is.
 //!
 //! Wayland compositors place windows themselves, so there the middle and the
@@ -159,19 +159,28 @@ fn build(app: &AppHandle, label: &'static str) -> tauri::Result<WebviewWindow> {
     // The frontend reads which note and view before its first render.
     let script = format!("window.__EARDROP_LIVE__ = {boot};");
     let (title, width, height) = if pill {
-        ("Eardrop Live Pill", 320.0, 36.0)
+        ("Eardrop Live Pill", 240.0, 28.0)
     } else {
-        ("Eardrop Live", 760.0, 128.0)
+        ("Eardrop Live", 420.0, 380.0)
     };
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
         .inner_size(width, height)
+        // The page draws its own see-through glass.
+        .transparent(true);
+    let builder = if pill {
         // GTK sizes a window that isn't resizable to its contents' natural
-        // size, not the size asked for: the pill came out square. A resizable
+        // size, not the size asked for: the bar came out square. A resizable
         // window held at one size by equal limits is the size asked for.
-        .resizable(cfg!(target_os = "linux"))
-        .min_inner_size(width, height)
-        .max_inner_size(width, height)
+        builder
+            .resizable(cfg!(target_os = "linux"))
+            .min_inner_size(width, height)
+            .max_inner_size(width, height)
+    } else {
+        // The box is the user's to resize, down to a size its controls fit.
+        builder.resizable(true).min_inner_size(280.0, 200.0)
+    };
+    let window = builder
         .decorations(false)
         .always_on_top(true)
         .visible_on_all_workspaces(true)

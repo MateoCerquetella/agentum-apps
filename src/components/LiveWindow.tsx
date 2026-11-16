@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { Window as TauriWindow } from "@tauri-apps/api/window";
+import { Window as TauriWindow, getCurrentWindow } from "@tauri-apps/api/window";
 import { ChevronDown, ChevronUp, ExternalLink, Square } from "lucide-react";
 import { ipc, onRecordingStatus, type RecordingPhase } from "../lib/ipc";
 import { formatTime } from "../lib/captureClock";
@@ -37,6 +37,9 @@ const PHASE_LABEL: Partial<Record<RecordingPhase, string>> = {
   paused: "Paused",
 };
 
+/** The windows are see-through: what is behind the box and the bar shows through. */
+const GLASS = "bg-[color-mix(in_srgb,var(--color-surface)_72%,transparent)]";
+
 /** Keep the windows light on a long meeting: only the latest turns are kept. */
 const MAX_TURNS = 40;
 
@@ -50,11 +53,22 @@ export function addLine(turns: Turn[], line: Turn): Turn[] {
   return next.slice(-MAX_TURNS);
 }
 
+/**
+ * Moves the window from anywhere on it but its buttons. Tauri's own drag
+ * region answers only on the exact element marked, and maximizes on a double
+ * click, which a floating box must not do.
+ */
+function dragFromAnywhere(e: React.MouseEvent) {
+  if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+  e.preventDefault();
+  void getCurrentWindow().startDragging();
+}
 
 /**
- * The floating live transcript (src-tauri/src/live_window.rs): a caption strip
- * in the middle of the screen, which Hide (or Esc) tucks into a slim bar at the
- * bottom. Both go away when the recording stops.
+ * The floating live transcript (src-tauri/src/live_window.rs): a see-through
+ * box in the middle of the screen that can be dragged and resized, which Hide
+ * (or Esc) shrinks to a small bar at the bottom. Both go away when the
+ * recording stops.
  */
 export function LiveWindow() {
   // Light or dark as Settings says, like the main window, not only as the OS says.
@@ -62,6 +76,11 @@ export function LiveWindow() {
   const boot = window.__EARDROP_LIVE__;
   const { phase, seconds } = useLiveClock(boot);
   const turns = useLiveTurns(boot?.noteId ?? null);
+  useEffect(() => {
+    // The app's stylesheet paints the page; here the window itself is the glass.
+    document.documentElement.style.background = "transparent";
+    document.body.style.background = "transparent";
+  }, []);
   if (!boot) return null;
   return (
     <div className="h-screen">
@@ -75,6 +94,7 @@ export function LiveWindow() {
           onStop={() => void ipc.recordingStop()}
           onOpen={() => void openNote(boot.noteId)}
           onHide={collapse}
+          onResize={() => void getCurrentWindow().startResizeDragging("SouthEast")}
         />
       )}
     </div>
@@ -100,7 +120,7 @@ async function openNote(noteId: string | null) {
 /**
  * The take's phase and recording time, followed from recording_status as the
  * main window's store follows it. The starting point comes from Rust, because
- * the pill can open long after the take began.
+ * the bar can open long after the take began.
  */
 function useLiveClock(boot: LiveBoot | undefined) {
   const noteId = boot?.noteId ?? null;
@@ -166,7 +186,7 @@ function StatusDot({ phase }: { phase: RecordingPhase }) {
   );
 }
 
-/** The caption strip: status on the left (the drag handle), the latest lines in the middle, controls on the right. */
+/** The box: status and controls on top, the latest turns below, a grip to resize it. */
 export function LiveCardView({
   turns,
   phase,
@@ -174,6 +194,7 @@ export function LiveCardView({
   onStop,
   onOpen,
   onHide,
+  onResize,
 }: {
   turns: Turn[];
   phase: RecordingPhase;
@@ -181,6 +202,7 @@ export function LiveCardView({
   onStop: () => void;
   onOpen: () => void;
   onHide: () => void;
+  onResize: () => void;
 }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -193,42 +215,20 @@ export function LiveCardView({
   }, [onHide]);
 
   return (
-    <div className="h-full flex items-stretch bg-[var(--color-surface)] text-[var(--color-text)] select-none overflow-hidden">
-      <div
-        data-tauri-drag-region
-        className="w-28 shrink-0 flex flex-col justify-center gap-1 pl-4 pr-3 border-r border-[var(--color-line)] cursor-move"
-      >
-        <div data-tauri-drag-region className="flex items-center gap-2 text-xs font-medium tracking-wide uppercase text-[var(--color-text-muted)]">
-          <StatusDot phase={phase} />
+    <div
+      onMouseDown={dragFromAnywhere}
+      className={`relative h-full flex flex-col ${GLASS} text-[var(--color-text)] rounded-xl border border-[var(--color-line)] select-none overflow-hidden cursor-move`}
+    >
+      <div className="shrink-0 flex items-center gap-2 pl-3.5 pr-1.5 h-10 border-b border-[var(--color-line)]">
+        <StatusDot phase={phase} />
+        <span className="text-xs font-medium tracking-wide uppercase text-[var(--color-text-muted)]">
           {PHASE_LABEL[phase] ?? "Saving"}
-        </div>
-        <div data-tauri-drag-region className="text-2xl tabular-nums leading-none">{formatTime(seconds)}</div>
-      </div>
-      <div
-        ref={body}
-        className="flex-1 min-w-0 overflow-hidden px-4 py-2.5 text-[15px] leading-snug select-text [mask-image:linear-gradient(to_bottom,transparent,black_30%)]"
-      >
-        {turns.length === 0 ? (
-          <div className="h-full flex items-end text-[var(--color-text-muted)]">
-            Listening… your words show as You and the call's as Call.
-          </div>
-        ) : (
-          <div className="min-h-full flex flex-col justify-end gap-1">
-            {turns.map((turn, i) => (
-              <p key={i}>
-                <span className="font-semibold mr-2" style={{ color: COLOR[turn.source] }}>
-                  {SPEAKER[turn.source]}
-                </span>
-                <span>{turn.text}</span>
-              </p>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="shrink-0 flex flex-col justify-center gap-1 px-2 border-l border-[var(--color-line)]">
+        </span>
+        <span className="text-sm tabular-nums">{formatTime(seconds)}</span>
+        <span className="flex-1" />
         {(phase === "recording" || phase === "paused") && (
           <button type="button" className="nd-btn-icon-sm text-[var(--color-record)]" title="Stop recording" onClick={onStop}>
-            <Square size={14} strokeWidth={2.2} fill="currentColor" />
+            <Square size={13} strokeWidth={2.2} fill="currentColor" />
           </button>
         )}
         <button type="button" className="nd-btn-icon-sm" title="Open the note" onClick={onOpen}>
@@ -238,11 +238,46 @@ export function LiveCardView({
           <ChevronDown size={16} strokeWidth={1.8} />
         </button>
       </div>
+      <div
+        ref={body}
+        className="flex-1 min-h-0 overflow-hidden px-3.5 pt-2 pb-4 text-[15px] leading-snug [mask-image:linear-gradient(to_bottom,transparent,black_18%)]"
+      >
+        {turns.length === 0 ? (
+          <div className="h-full flex items-end text-[var(--color-text-muted)]">
+            Listening… your words show as You and the call's as Call.
+          </div>
+        ) : (
+          <div className="min-h-full flex flex-col justify-end gap-2.5">
+            {turns.map((turn, i) => (
+              <div key={i}>
+                <div className="text-xs font-semibold" style={{ color: COLOR[turn.source] }}>
+                  {SPEAKER[turn.source]}
+                </div>
+                <p>{turn.text}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      <button
+        type="button"
+        aria-label="Resize"
+        title="Drag to resize"
+        onMouseDown={(e) => {
+          e.preventDefault();
+          onResize();
+        }}
+        className="absolute right-0 bottom-0 w-4 h-4 cursor-se-resize text-[var(--color-text-muted)]"
+      >
+        <svg viewBox="0 0 16 16" className="w-full h-full" aria-hidden="true">
+          <path d="M14 6 6 14M14 10l-4 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      </button>
     </div>
   );
 }
 
-/** The slim bar Hide leaves at the bottom of the screen: the time, the latest words, and the way back. */
+/** The small bar Hide leaves at the bottom of the screen: the time, the latest words, and the way back. */
 export function LivePillView({
   phase,
   seconds,
@@ -263,31 +298,29 @@ export function LivePillView({
   }, [onExpand]);
 
   return (
-    <div className="h-full flex items-center gap-2.5 pl-3 pr-1 bg-[var(--color-surface)] text-[var(--color-text)] text-[13px] select-none overflow-hidden">
-      <div data-tauri-drag-region className="h-full shrink-0 flex items-center gap-2 cursor-move">
-        <StatusDot phase={phase} />
-        <span data-tauri-drag-region className="tabular-nums font-medium">{formatTime(seconds)}</span>
-      </div>
+    <div
+      onMouseDown={dragFromAnywhere}
+      className={`h-full flex items-center gap-2 pl-2.5 pr-0.5 ${GLASS} text-[var(--color-text)] text-xs rounded-full border border-[var(--color-line)] select-none overflow-hidden cursor-move`}
+    >
+      <StatusDot phase={phase} />
+      <span className="shrink-0 tabular-nums font-medium">{formatTime(seconds)}</span>
       {last ? (
         <>
           <span className="shrink-0 font-semibold" style={{ color: COLOR[last.source] }}>
             {SPEAKER[last.source]}
           </span>
           {/* Right-aligned so the newest words stay in view; older ones fade off the left. */}
-          <span
-            data-tauri-drag-region
-            className="flex-1 min-w-0 flex justify-end overflow-hidden whitespace-nowrap text-[var(--color-text-muted)] cursor-move [mask-image:linear-gradient(to_right,transparent,black_28px)]"
-          >
+          <span className="flex-1 min-w-0 flex justify-end overflow-hidden whitespace-nowrap text-[var(--color-text-muted)] [mask-image:linear-gradient(to_right,transparent,black_20px)]">
             <span>{last.text.slice(-200)}</span>
           </span>
         </>
       ) : (
-        <span data-tauri-drag-region className="flex-1 min-w-0 truncate text-[var(--color-text-muted)] cursor-move">
+        <span className="flex-1 min-w-0 truncate text-[var(--color-text-muted)]">
           {phase === "paused" ? "Paused" : "Listening…"}
         </span>
       )}
       <button type="button" className="nd-btn-icon-sm shrink-0" title="Show the live transcript (Enter)" onClick={onExpand}>
-        <ChevronUp size={16} strokeWidth={1.8} />
+        <ChevronUp size={15} strokeWidth={1.8} />
       </button>
     </div>
   );

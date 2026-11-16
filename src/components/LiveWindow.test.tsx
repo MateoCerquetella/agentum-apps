@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
+import { mockWindows } from "@tauri-apps/api/mocks";
 import { mockTauri } from "../test/tauri";
 import { addLine, LiveWindow, type LiveBoot } from "./LiveWindow";
 
@@ -79,5 +80,21 @@ describe("LiveWindow", () => {
     expect(expand).toHaveBeenCalledTimes(1);
     await userEvent.keyboard("{Enter}");
     expect(expand).toHaveBeenCalledTimes(2);
+  });
+
+  it("drags from anywhere but its buttons, and resizes from the corner", async () => {
+    window.__EARDROP_LIVE__ = card;
+    const drag = vi.fn(() => null);
+    const resize = vi.fn(() => null);
+    mockTauri({ "plugin:window|start_dragging": drag, "plugin:window|start_resize_dragging": resize }, { events: true });
+    mockWindows("live");
+    render(<LiveWindow />);
+
+    fireEvent.mouseDown(screen.getByText("Recording"));
+    await waitFor(() => expect(drag).toHaveBeenCalledTimes(1));
+    fireEvent.mouseDown(screen.getByTitle("Open the note"));
+    fireEvent.mouseDown(screen.getByTitle("Drag to resize"));
+    await waitFor(() => expect(resize).toHaveBeenCalledWith(expect.objectContaining({ value: "SouthEast" })));
+    expect(drag).toHaveBeenCalledTimes(1);
   });
 });

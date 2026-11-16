@@ -1342,16 +1342,20 @@ const LIVE_TURNS: Turn[] = [
 ];
 
 function liveCase(view: "card" | "pill", turns: Turn[], phase: "recording" | "paused" = "recording"): Scenario {
-  const [width, height] = view === "card" ? [760, 128] : [320, 36];
+  const [width, height] = view === "card" ? [420, 380] : [240, 28];
   return {
+    // A busy backdrop stands in for the meeting behind the see-through windows.
     wrap: (node) => (
-      <div className="flex-1 flex items-center justify-center">
-        <div style={{ width, height }} className="shadow-xl rounded-lg overflow-hidden">{node}</div>
+      <div
+        className="flex-1 flex items-center justify-center"
+        style={{ background: "linear-gradient(135deg, #1d4ed8 0%, #be185d 50%, #b45309 100%)" }}
+      >
+        <div style={{ width, height }} className="shadow-xl">{node}</div>
       </div>
     ),
     render: () =>
       view === "card" ? (
-        <LiveCardView turns={turns} phase={phase} seconds={754} onStop={() => {}} onOpen={() => {}} onHide={() => {}} />
+        <LiveCardView turns={turns} phase={phase} seconds={754} onStop={() => {}} onOpen={() => {}} onHide={() => {}} onResize={() => {}} />
       ) : (
         <LivePillView phase={phase} seconds={754} last={turns[turns.length - 1]} onExpand={() => {}} />
       ),
