@@ -64,8 +64,10 @@ export function SpeakerLabels({
   // monologues don't need management UI. This also means the strip
   // disappears the moment a merge collapses the count back to 1.
   if (labels.length < 2) return null;
+  // A diarize gone wrong can leave hundreds of labels. The strip scrolls within
+  // a few rows, so the transcript and Re-diarize below it stay on screen.
   return (
-    <div className="flex flex-wrap gap-2 mb-4">
+    <div className="flex flex-wrap gap-2 mb-4 max-h-32 overflow-y-auto">
       {labels.map((label) => (
         <SpeakerChip
           key={label}
