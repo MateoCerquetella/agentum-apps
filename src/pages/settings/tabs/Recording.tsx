@@ -18,6 +18,8 @@ export function RecordingSection({
   const manualTranscription = s.transcribe_manually === "true";
   const closeToTray = s.close_to_tray === "true";
   const keepAwake = s.keep_awake !== "false";
+  const autoRecord = s.auto_record_meetings === "true";
+  const liveActionItems = s.live_action_items !== "false";
   return (
     <>
       <Section title="Permissions">
@@ -70,6 +72,31 @@ export function RecordingSection({
           />
         )}
         <StoredAudioCleanup />
+      </Section>
+
+      <Section title="Meetings">
+        <Row
+          label="Record meetings automatically"
+          description="Start recording as soon as a call takes the microphone, and stop once it has let go of it for 15 seconds. Off: Eardrop asks first."
+          control={
+            <Toggle
+              label="Record meetings automatically"
+              checked={autoRecord}
+              onChange={(on) => update("auto_record_meetings", on ? "true" : "false")}
+            />
+          }
+        />
+        <Row
+          label="Find action items during calls"
+          description="Your local model reads the call as it goes and keeps a list of action items and decisions in the floating window. It runs on the processor, so the GPU stays free for transcription, and takes a minute or two to catch up."
+          control={
+            <Toggle
+              label="Find action items during calls"
+              checked={liveActionItems}
+              onChange={(on) => update("live_action_items", on ? "true" : "false")}
+            />
+          }
+        />
       </Section>
 
       <Section title="Power">

@@ -20,6 +20,12 @@ use crate::recording::{Phase, RecordingStatus};
 
 const CARD: &str = "live";
 const PILL: &str = "live-pill";
+const CARD_TITLE: &str = "Eardrop Live";
+
+/// Where the box was left and how big ("x,y" and "w,h"), so the next take opens
+/// it the same way.
+const SPOT: &str = "live_box_spot";
+const SIZE: &str = "live_box_size";
 
 /// The take the windows follow. Kept here because the pill can open long after
 /// the take began, and it has to start with the right phase and time.
@@ -120,6 +126,7 @@ pub(crate) fn on_phase(app: &AppHandle, status: &RecordingStatus) {
 }
 
 fn close_all(app: &AppHandle) {
+    remember(app);
     for label in [CARD, PILL] {
         if let Some(window) = app.get_webview_window(label) {
             let _ = window.close();
@@ -191,6 +198,9 @@ fn swap(app: &AppHandle, from: &'static str, to: &'static str) {
         if live().note_id.is_none() {
             return; // the take ended meanwhile
         }
+        if from == CARD {
+            remember(&handle);
+        }
         let shown = match handle.get_webview_window(to) {
             Some(window) => {
                 place(&window, to);
@@ -222,7 +232,8 @@ fn build(app: &AppHandle, label: &'static str) -> tauri::Result<WebviewWindow> {
     let (title, width, height) = if pill {
         ("Eardrop Live Pill", 120.0, 18.0)
     } else {
-        ("Eardrop Live", 420.0, 380.0)
+        let (w, h) = remembered(app, SIZE).unwrap_or((420.0, 380.0));
+        (CARD_TITLE, w.clamp(280.0, 2400.0), h.clamp(200.0, 1600.0))
     };
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
@@ -257,10 +268,34 @@ fn build(app: &AppHandle, label: &'static str) -> tauri::Result<WebviewWindow> {
     Ok(window)
 }
 
-/// The card in the middle of the screen it is on, the pill at the bottom.
+/// The box where it was last left, else in the middle of the screen it is on;
+/// the tab at the bottom.
 fn place(window: &WebviewWindow, label: &str) {
     if label == CARD {
-        let _ = window.center();
+        let spot = remembered(window.app_handle(), SPOT).map(|(x, y)| (x as i32, y as i32));
+        if hypr::present() {
+            // Hyprland's rule centres it as it maps; then it goes back to its spot.
+            if let Some(spot) = spot.filter(|&spot| hypr::on_screen(spot)) {
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        if hypr::spot(CARD_TITLE).is_some() {
+                            hypr::move_to(CARD_TITLE, spot);
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                });
+            }
+            return;
+        }
+        match spot {
+            Some((x, y)) if cfg!(target_os = "macos") => {
+                let _ = window.set_position(PhysicalPosition::new(x, y));
+            }
+            _ => {
+                let _ = window.center();
+            }
+        }
         return;
     }
     let (Ok(Some(monitor)), Ok(size)) = (window.current_monitor(), window.outer_size()) else {
@@ -272,12 +307,101 @@ fn place(window: &WebviewWindow, label: &str) {
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
+/// Keeps the box's size and spot before it hides or closes. On Hyprland the
+/// spot comes from the compositor: a Wayland window doesn't know where it is.
+fn remember(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(CARD) else { return };
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let size = window.inner_size().ok().map(|s| s.to_logical::<f64>(scale));
+    let spot = if hypr::present() {
+        hypr::spot(CARD_TITLE)
+    } else if cfg!(target_os = "macos") {
+        window.outer_position().ok().map(|p| (p.x, p.y))
+    } else {
+        None
+    };
+    let state = app.state::<crate::AppState>();
+    let conn = state.db.lock();
+    if let Some(size) = size {
+        let _ = crate::db::set_setting(&conn, SIZE, &format!("{:.0},{:.0}", size.width, size.height));
+    }
+    if let Some((x, y)) = spot {
+        let _ = crate::db::set_setting(&conn, SPOT, &format!("{x},{y}"));
+    }
+}
+
+/// A remembered "a,b" pair.
+fn remembered(app: &AppHandle, key: &str) -> Option<(f64, f64)> {
+    let state = app.state::<crate::AppState>();
+    let conn = state.db.lock();
+    parse_pair(&crate::db::get_setting(&conn, key).ok()??)
+}
+
+fn parse_pair(text: &str) -> Option<(f64, f64)> {
+    let (a, b) = text.split_once(',')?;
+    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+}
+
+/// Hyprland, through hyprctl: where this app's window is, and moving it there
+/// again. Wayland gives a client neither.
+mod hypr {
+    use std::process::Command;
+
+    pub fn present() -> bool {
+        cfg!(target_os = "linux") && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+    }
+
+    fn json(args: &[&str]) -> Option<serde_json::Value> {
+        let out = Command::new("hyprctl").args(args).output().ok()?;
+        serde_json::from_slice(&out.stdout).ok()
+    }
+
+    /// The top-left of this process's window titled `title`, in layout pixels.
+    pub fn spot(title: &str) -> Option<(i32, i32)> {
+        let me = std::process::id() as u64;
+        json(&["clients", "-j"])?.as_array()?.iter().find_map(|c| {
+            (c["title"] == title && c["pid"].as_u64() == Some(me))
+                .then(|| Some((c["at"][0].as_i64()? as i32, c["at"][1].as_i64()? as i32)))
+                .flatten()
+        })
+    }
+
+    /// Whether a spot is still on a monitor, so a window isn't sent off screen
+    /// after a monitor went away.
+    pub fn on_screen((x, y): (i32, i32)) -> bool {
+        let Some(monitors) = json(&["monitors", "-j"]) else { return false };
+        monitors.as_array().is_some_and(|ms| {
+            ms.iter().any(|m| {
+                let (mx, my) = (m["x"].as_i64().unwrap_or(0) as i32, m["y"].as_i64().unwrap_or(0) as i32);
+                let (w, h) = (m["width"].as_i64().unwrap_or(0) as i32, m["height"].as_i64().unwrap_or(0) as i32);
+                x + 40 >= mx && x + 40 < mx + w && y + 40 >= my && y + 40 < my + h
+            })
+        })
+    }
+
+    pub fn move_to(title: &str, (x, y): (i32, i32)) {
+        let dispatch = format!("hl.dsp.window.move({{ x = {x}, y = {y}, window = \"title:^({title})$\" }})");
+        let _ = Command::new("hyprctl").args(["dispatch", &dispatch]).output();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn take() -> Live {
         Live { note_id: None, phase: Phase::Idle, clock: Clock::default(), dismissed: false }
+    }
+
+    #[test]
+    fn a_remembered_pair_is_read_back_and_nonsense_is_not() {
+        assert_eq!(parse_pair("612, 340"), Some((612.0, 340.0)));
+        assert_eq!(parse_pair("-20,15"), Some((-20.0, 15.0)));
+        assert_eq!(parse_pair("612"), None);
+        assert_eq!(parse_pair("a,b"), None);
     }
 
     #[test]

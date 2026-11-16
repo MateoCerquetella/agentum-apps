@@ -43,6 +43,8 @@ export const DEFAULTS: Record<EditableKey, string> = {
   keep_audio: "true",
   transcribe_manually: "false",
   keep_awake: "true",
+  auto_record_meetings: "false",
+  live_action_items: "true",
   close_to_tray: "false",
   sync_audio: "true",
   custom_vocabulary: "",

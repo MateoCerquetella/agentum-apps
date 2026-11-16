@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { mockWindows } from "@tauri-apps/api/mocks";
 import { mockTauri } from "../test/tauri";
-import { addLine, LiveWindow, type LiveBoot } from "./LiveWindow";
+import { LiveWindow, toTurns, type LiveBoot } from "./LiveWindow";
 
 const card: LiveBoot = {
   view: "card",
@@ -13,20 +13,28 @@ const card: LiveBoot = {
   clock: { activeSince: null, activeAccumMs: 0 },
 };
 
-describe("addLine", () => {
-  it("joins lines from one side into a turn and starts a new one when the side changes", () => {
-    let turns = addLine([], { source: "mic", text: "Hello." });
-    turns = addLine(turns, { source: "mic", text: "Can you hear me?" });
-    turns = addLine(turns, { source: "sys", text: "Yes." });
-    expect(turns).toEqual([
-      { source: "mic", text: "Hello. Can you hear me?" },
-      { source: "sys", text: "Yes." },
+describe("toTurns", () => {
+  const line = (key: string, source: "mic" | "sys", text: string, name?: string) => ({ key, source, text, name });
+
+  it("joins one voice's lines into a turn and splits on a new voice or a new name", () => {
+    expect(
+      toTurns([
+        line("m0", "mic", "Hello."),
+        line("m1", "mic", "Can you hear me?"),
+        line("s0", "sys", "Yes."),
+        line("s1", "sys", "Berni here.", "Berni"),
+        line("s2", "sys", "On it.", "Berni"),
+      ]),
+    ).toEqual([
+      { source: "mic", text: "Hello. Can you hear me?", name: undefined },
+      { source: "sys", text: "Yes.", name: undefined },
+      { source: "sys", text: "Berni here. On it.", name: "Berni" },
     ]);
   });
 
   it("keeps only the latest turns", () => {
-    let turns = addLine([], { source: "mic", text: "0" });
-    for (let i = 1; i < 50; i++) turns = addLine(turns, { source: i % 2 ? "sys" : "mic", text: String(i) });
+    const lines = Array.from({ length: 50 }, (_, i) => line(String(i), i % 2 ? "sys" : "mic", String(i)));
+    const turns = toTurns(lines);
     expect(turns).toHaveLength(40);
     expect(turns[39].text).toBe("49");
   });
@@ -64,6 +72,24 @@ describe("LiveWindow", () => {
     expect(collapse).toHaveBeenCalledTimes(2);
     await userEvent.click(screen.getByTitle("Close (show it again from the note or the tray)"));
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("names a line once its voice matches someone, and pins the action items", async () => {
+    window.__EARDROP_LIVE__ = card;
+    mockTauri({}, { events: true });
+    render(<LiveWindow />);
+
+    await act(async () => {
+      await emit("live_line", { noteId: "note-1", source: "sys", startMs: 4000, text: "I'll send the deck tomorrow." });
+      await emit("live_speaker", { noteId: "note-1", source: "sys", startMs: 4000, name: "Berni" });
+      await emit("live_notes", { noteId: "note-1", actions: ["Berni sends the deck tomorrow"], decisions: ["Ship on Friday"] });
+    });
+    expect(await screen.findByText("Berni")).toBeInTheDocument();
+    expect(screen.queryByText("Call")).not.toBeInTheDocument();
+    expect(screen.getByText("1 action item · 1 decision ▾")).toBeInTheDocument();
+    expect(screen.getByText("Berni sends the deck tomorrow")).toBeInTheDocument();
+    await userEvent.click(screen.getByText("1 action item · 1 decision ▾"));
+    expect(screen.queryByText("Ship on Friday")).not.toBeInTheDocument();
   });
 
   it("opens as the tab on the take's time, and brings the box back", async () => {

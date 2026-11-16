@@ -172,6 +172,12 @@ export type SettingsKey =
   | "transcribe_manually"
   // Hold a system-sleep power assertion while a capture runs (#180).
   | "keep_awake"
+  // Record a detected meeting without asking, and stop once the call lets go
+  // of the microphone (src-tauri/src/meeting.rs).
+  | "auto_record_meetings"
+  // Let the local model list action items and decisions during a call
+  // (src-tauri/src/live_notes.rs). On unless "false".
+  | "live_action_items"
   // Cloud/teams: upload a finished recording's audio to its workspace note
   // so teammates can play it back. Default on; only the string "false"
   // disables it on the upload path. Surfaced in the Account section.

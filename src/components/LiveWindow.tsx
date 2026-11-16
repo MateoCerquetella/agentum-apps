@@ -25,7 +25,12 @@ declare global {
 
 type Source = "mic" | "sys";
 type LiveLine = { noteId: string; source: Source; startMs: number; text: string };
-export type Turn = { source: Source; text: string };
+/** A line of the take, and the remembered person its voice matched, if any (voices.rs). */
+export type Line = { key: string; source: Source; text: string; name?: string };
+export type Turn = { source: Source; text: string; name?: string };
+/** Action items and decisions the local model has found so far (live_notes.rs). */
+export type LiveNotes = { actions: string[]; decisions: string[] };
+const NO_NOTES: LiveNotes = { actions: [], decisions: [] };
 
 // Which stream a line came from is known as it arrives; who on the call said
 // it is only known once the pass after stop has heard the whole call.
@@ -40,18 +45,22 @@ const PHASE_LABEL: Partial<Record<RecordingPhase, string>> = {
 /** The windows are see-through: what is behind the box and the bar shows through. */
 const GLASS = "bg-[color-mix(in_srgb,var(--color-surface)_72%,transparent)]";
 
-/** Keep the windows light on a long meeting: only the latest turns are kept. */
+/** Keep the windows light on a long meeting: only the latest turns are drawn. */
 const MAX_TURNS = 40;
+const MAX_LINES = 300;
 
-/** Consecutive lines from one stream read as one turn. */
-export function addLine(turns: Turn[], line: Turn): Turn[] {
-  const last = turns[turns.length - 1];
-  const next =
-    last?.source === line.source
-      ? [...turns.slice(0, -1), { source: last.source, text: `${last.text} ${line.text}` }]
-      : [...turns, { source: line.source, text: line.text }];
-  return next.slice(-MAX_TURNS);
+/** Consecutive lines of one voice read as one turn; a name, once known, splits them by person. */
+export function toTurns(lines: Line[]): Turn[] {
+  const turns: Turn[] = [];
+  for (const line of lines) {
+    const last = turns[turns.length - 1];
+    if (last && last.source === line.source && last.name === line.name) last.text = `${last.text} ${line.text}`;
+    else turns.push({ source: line.source, text: line.text, name: line.name });
+  }
+  return turns.slice(-MAX_TURNS);
 }
+
+const lineKey = (source: Source, startMs: number) => `${source}:${startMs}`;
 
 /**
  * Moves the window from anywhere on it but its buttons. Tauri's own drag
@@ -75,7 +84,7 @@ export function LiveWindow() {
   useThemeBoot();
   const boot = window.__EARDROP_LIVE__;
   const { phase, seconds } = useLiveClock(boot);
-  const turns = useLiveTurns(boot?.noteId ?? null);
+  const { turns, notes } = useLive(boot?.noteId ?? null);
   useEffect(() => {
     // The app's stylesheet paints the page; here the window itself is the glass.
     document.documentElement.style.background = "transparent";
@@ -89,6 +98,7 @@ export function LiveWindow() {
       ) : (
         <LiveCardView
           turns={turns}
+          notes={notes}
           phase={phase}
           seconds={seconds}
           onStop={() => void ipc.recordingStop()}
@@ -159,22 +169,45 @@ function useLiveClock(boot: LiveBoot | undefined) {
   return { phase, seconds: Math.floor(ms / 1000) };
 }
 
-/** The take's lines as turns. Each window keeps its own copy from the moment it opens. */
-function useLiveTurns(noteId: string | null) {
-  const [turns, setTurns] = useState<Turn[]>([]);
+/**
+ * The take's lines as turns, named where a voice matched someone the user has
+ * named, and the action items found so far. Each window keeps its own copy
+ * from the moment it opens.
+ */
+function useLive(noteId: string | null) {
+  const [lines, setLines] = useState<Line[]>([]);
+  const [notes, setNotes] = useState<LiveNotes>(NO_NOTES);
+  // A name can only follow its line, but events from two tasks may cross.
+  const early = useRef(new Map<string, string>());
   useEffect(() => {
     if (!noteId) return;
     let cancelled = false;
-    let unlisten: (() => void) | undefined;
+    const unlisten: (() => void)[] = [];
+    const keep = (u: () => void) => (cancelled ? u() : unlisten.push(u));
     listen<LiveLine>("live_line", (e) => {
-      if (e.payload.noteId === noteId) setTurns((t) => addLine(t, e.payload));
-    }).then((u) => (cancelled ? u() : (unlisten = u)));
+      if (e.payload.noteId !== noteId) return;
+      const key = lineKey(e.payload.source, e.payload.startMs);
+      const name = early.current.get(key);
+      early.current.delete(key);
+      setLines((ls) => [...ls, { key, source: e.payload.source, text: e.payload.text, name }].slice(-MAX_LINES));
+    }).then(keep);
+    listen<{ noteId: string; source: Source; startMs: number; name: string }>("live_speaker", (e) => {
+      if (e.payload.noteId !== noteId) return;
+      const key = lineKey(e.payload.source, e.payload.startMs);
+      setLines((ls) => {
+        if (!ls.some((l) => l.key === key)) early.current.set(key, e.payload.name);
+        return ls.map((l) => (l.key === key ? { ...l, name: e.payload.name } : l));
+      });
+    }).then(keep);
+    listen<{ noteId: string } & LiveNotes>("live_notes", (e) => {
+      if (e.payload.noteId === noteId) setNotes({ actions: e.payload.actions, decisions: e.payload.decisions });
+    }).then(keep);
     return () => {
       cancelled = true;
-      unlisten?.();
+      unlisten.forEach((u) => u());
     };
   }, [noteId]);
-  return turns;
+  return { turns: toTurns(lines), notes };
 }
 
 function StatusDot({ phase }: { phase: RecordingPhase }) {
@@ -190,6 +223,7 @@ function StatusDot({ phase }: { phase: RecordingPhase }) {
 /** The box: status and controls on top, the latest turns below, a grip to resize it. */
 export function LiveCardView({
   turns,
+  notes = NO_NOTES,
   phase,
   seconds,
   onStop,
@@ -199,6 +233,7 @@ export function LiveCardView({
   onResize,
 }: {
   turns: Turn[];
+  notes?: LiveNotes;
   phase: RecordingPhase;
   seconds: number;
   onStop: () => void;
@@ -208,6 +243,7 @@ export function LiveCardView({
   onResize: () => void;
 }) {
   const body = useRef<HTMLDivElement>(null);
+  const [notesOpen, setNotesOpen] = useState(true);
   useEffect(() => {
     if (body.current) body.current.scrollTop = body.current.scrollHeight;
   }, [turns]);
@@ -249,6 +285,39 @@ export function LiveCardView({
           <X size={15} strokeWidth={1.8} />
         </button>
       </div>
+      {(notes.actions.length > 0 || notes.decisions.length > 0) && (
+        <div className="shrink-0 max-h-[45%] overflow-y-auto px-3.5 py-1.5 border-b border-[var(--color-line)] text-[13px] leading-snug">
+          <button
+            type="button"
+            className="text-xs font-medium text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+            onClick={() => setNotesOpen((o) => !o)}
+          >
+            {[
+              notes.actions.length && `${notes.actions.length} action item${notes.actions.length === 1 ? "" : "s"}`,
+              notes.decisions.length && `${notes.decisions.length} decision${notes.decisions.length === 1 ? "" : "s"}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}{" "}
+            {notesOpen ? "▾" : "▸"}
+          </button>
+          {notesOpen && (
+            <div className="mt-1 flex flex-col gap-1">
+              {notes.actions.map((item, i) => (
+                <div key={`a${i}`} className="flex gap-1.5">
+                  <span className="text-[var(--color-success)]">☐</span>
+                  {item}
+                </div>
+              ))}
+              {notes.decisions.map((item, i) => (
+                <div key={`d${i}`} className="flex gap-1.5">
+                  <span className="text-[var(--color-interactive)]">◆</span>
+                  {item}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div
         ref={body}
         className="flex-1 min-h-0 overflow-hidden px-3.5 pt-2 pb-4 text-[15px] leading-snug [mask-image:linear-gradient(to_bottom,transparent,black_18%)]"
@@ -262,7 +331,7 @@ export function LiveCardView({
             {turns.map((turn, i) => (
               <div key={i}>
                 <div className="text-xs font-semibold" style={{ color: COLOR[turn.source] }}>
-                  {SPEAKER[turn.source]}
+                  {turn.name ?? SPEAKER[turn.source]}
                 </div>
                 <p>{turn.text}</p>
               </div>

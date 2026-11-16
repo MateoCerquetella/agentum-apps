@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { LiveWindow } from "./components/LiveWindow";
+import { MeetingPrompt } from "./components/MeetingPrompt";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { applyCachedPalette } from "./lib/palette";
 // Every typeface a theme can ask for, self-hosted via @fontsource — no external
@@ -40,6 +41,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       {/* The floating live transcript's card and pill are told their note at creation. */}
       {window.__EARDROP_LIVE__ !== undefined ? (
         <LiveWindow />
+      ) : window.__EARDROP_MEETING__ !== undefined ? (
+        <MeetingPrompt />
       ) : (
         <BrowserRouter>
           <App />

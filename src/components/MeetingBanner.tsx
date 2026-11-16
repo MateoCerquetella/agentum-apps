@@ -68,7 +68,9 @@ export function MeetingBanner() {
       },
     };
   }
-  if (!offer) return null;
+  // On Linux the floating prompt asks instead (src-tauri/src/meeting_prompt.rs):
+  // this banner only showed when Eardrop's own window was in front.
+  if (!offer || navigator.userAgent.includes("Linux")) return null;
 
   return (
     <div

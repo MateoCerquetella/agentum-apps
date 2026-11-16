@@ -652,13 +652,31 @@ async fn rediarize_apply_to_chunks(
                 progress.step(&app, Step::RemovingEcho)
             })
             .await;
-            let mut diarize_steps = StreamSteps::new(
-                &app,
-                progress,
-                Step::Diarizing,
-                &[sys_wav.is_some(), mic_wav.is_some()],
-            );
+            // Side by side on Auto, as in `diarize_and_apply`'s hybrid branch.
+            let side_by_side = expected_speakers.is_none() && sys_wav.is_some() && mic_wav.is_some();
+            let streams: Vec<bool> = if side_by_side { vec![true] } else { vec![sys_wav.is_some(), mic_wav.is_some()] };
+            let mut diarize_steps = StreamSteps::new(&app, progress, Step::Diarizing, &streams);
             let sys_speaker_hint = hybrid_sys_hint(expected_speakers, &chunks);
+            let (sys_segments, mic_segments) = if let (true, Some(sys_path), Some(mic_path)) =
+                (side_by_side, sys_wav.as_ref(), mic_wav.as_ref())
+            {
+                diarize_steps.begin();
+                let (mut sys_engine, mut mic_engine) = (engine, engine);
+                let (sys, mic) = tokio::join!(
+                    diarize_and_maybe_clean(&app, &note_id, sys_path, sys_speaker_hint, &mut sys_engine, thresholds, ChunkSource::Sys),
+                    diarize_and_maybe_clean(&app, &note_id, echo.mic_input(mic_path), None, &mut mic_engine, thresholds, ChunkSource::Mic),
+                );
+                engine = if sys_engine != engine { sys_engine } else { mic_engine };
+                let sys = sys.unwrap_or_else(|e| {
+                    eprintln!("rediarize: sys diarize failed ({e}), sys falls back to one label");
+                    Vec::new()
+                });
+                let mic = mic.unwrap_or_else(|e| {
+                    eprintln!("rediarize: mic diarize failed ({e}), mic falls back to You");
+                    Vec::new()
+                });
+                (sys, mic)
+            } else {
             let sys_segments = if let Some(p) = sys_wav.as_ref() {
                 diarize_steps.begin();
                 diarize_and_maybe_clean(&app, &note_id, p, sys_speaker_hint, &mut engine, thresholds, ChunkSource::Sys)
@@ -686,6 +704,8 @@ async fn rediarize_apply_to_chunks(
             } else {
                 eprintln!("rediarize hybrid: no saved mic.wav, mic falls back to You");
                 Vec::new()
+            };
+            (sys_segments, mic_segments)
             };
             echo.release_cancelled_mic();
             eprintln!(
@@ -3592,7 +3612,7 @@ async fn ensure_provider_ready(
 }
 
 /// The local LLM's server and model, when one is set up.
-fn local_llm(state: &AppState) -> Option<(String, String)> {
+pub(crate) fn local_llm(state: &AppState) -> Option<(String, String)> {
     let conn = state.db.lock();
     let model = db::get_setting(&conn, "local_llm_model").ok().flatten().filter(|m| !m.trim().is_empty())?;
     let base_url = db::get_setting(&conn, "local_llm_base_url")
@@ -4808,13 +4828,40 @@ async fn diarize_and_apply(
             })
             .await;
             record_timing(clock, |x| x.echo_ms = echo.ms);
-            let mut diarize_steps = StreamSteps::new(
-                &app,
-                progress,
-                Step::Diarizing,
-                &[sys_wav.is_some(), mic_wav.is_some()],
-            );
+            // On Auto the mic's hint can't depend on the system stream's result
+            // (`mic_hint_after_sys`), so the two diarize side by side, each on
+            // its half of the cores: the pass takes about the longer of the two
+            // instead of their sum, 7 minutes rather than 13 for an hour's call.
+            // Mirrored in `rediarize_apply_to_chunks`.
+            let side_by_side = expected_speakers.is_none() && sys_wav.is_some() && mic_wav.is_some();
+            let streams: Vec<bool> = if side_by_side { vec![true] } else { vec![sys_wav.is_some(), mic_wav.is_some()] };
+            let mut diarize_steps = StreamSteps::new(&app, progress, Step::Diarizing, &streams);
             let sys_speaker_hint = hybrid_sys_hint(expected_speakers, &chunks);
+            let (sys_segments, mic_segments) = if let (true, Some(sys_path), Some(mic_path)) =
+                (side_by_side, sys_wav.clone(), mic_wav.clone())
+            {
+                diarize_steps.begin();
+                let (mut sys_engine, mut mic_engine) = (engine, engine);
+                let (sys, mic) = tokio::join!(
+                    timed_diarize(&app, &note_id, &sys_path, sys_speaker_hint, &mut sys_engine, thresholds, clock, ChunkSource::Sys),
+                    timed_diarize(&app, &note_id, echo.mic_input(&mic_path), None, &mut mic_engine, thresholds, clock, ChunkSource::Mic),
+                );
+                engine = if sys_engine != engine { sys_engine } else { mic_engine };
+                let sys = sys.unwrap_or_else(|e| {
+                    eprintln!("diarize: sys diarize failed ({e})");
+                    emit_error(
+                        &app,
+                        Some(&note_id),
+                        &format!("Diarization failed for the remote side ({e}); remote speech grouped under one speaker."),
+                    );
+                    Vec::new()
+                });
+                let mic = mic.unwrap_or_else(|e| {
+                    eprintln!("diarize: hybrid mic diarize failed ({e}), mic falls back to You");
+                    Vec::new()
+                });
+                (sys, mic)
+            } else {
             let sys_segments = match sys_wav.clone() {
                 None => {
                     eprintln!("diarize: sys chunks present but sys_full.wav missing");
@@ -4855,6 +4902,8 @@ async fn diarize_and_apply(
                             Vec::new()
                         })
                 }
+            };
+            (sys_segments, mic_segments)
             };
             echo.release_cancelled_mic();
             if mic_segments.is_empty() && sys_segments.is_empty() {
@@ -7535,12 +7584,14 @@ async fn transcribe_chunk(
     let _ = app.emit(
         "live_line",
         crate::recording::LiveLinePayload {
-            note_id,
+            note_id: note_id.clone(),
             source,
             start_ms,
             text: trimmed,
         },
     );
+    // Someone the user has named, by voice, in the floating box (voices.rs).
+    tauri::async_runtime::spawn(crate::voices::name_live_line(app.clone(), note_id, source, start_ms, path.clone()));
     Ok(())
 }
 
@@ -7568,6 +7619,8 @@ fn emit_stopping_progress(app: &AppHandle, note_id: &str, pending: u32, done: u3
 fn emit_phase(app: &AppHandle, status: RecordingStatus) {
     let phase = status.phase;
     crate::live_window::on_phase(app, &status);
+    crate::meeting_prompt::on_phase(app, phase);
+    crate::live_notes::on_phase(app, phase, status.note_id.as_deref());
     let _ = app.emit("recording_status", status);
     // The tray's icon and its Start/Stop items are driven from here rather than
     // from each call site: this is the one funnel every phase change already

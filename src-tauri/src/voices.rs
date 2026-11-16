@@ -43,6 +43,12 @@ pub const MATCH_THRESHOLD: f32 = 0.75;
 /// A voice with less speech than this is too thin a sample to name anyone by.
 pub const MIN_MATCH_SECONDS: f64 = 8.0;
 
+/// One line of a call is a thinner sample than a whole voice, so in the live
+/// box a line takes a remembered name from closer than that. Measured on the
+/// user's 66-minute call: at 0.6, 97% of the lines named Berni were Berni's,
+/// and 74% of Berni's lines were named; the rest stay "Call".
+pub const LIVE_MATCH_THRESHOLD: f32 = 0.6;
+
 /// Less speech than this in the turns a user named teaches nothing: from nine
 /// seconds a voice scored 0.74 against itself, below the threshold.
 const MIN_LEARN_SECONDS: f64 = 8.0;
@@ -115,6 +121,50 @@ pub fn apply_names(segments: Vec<Segment>, names: &HashMap<String, (String, f32)
             segment
         })
         .collect()
+}
+
+/// The remembered person a live line's fingerprint is close enough to.
+fn live_match(print: &[f32], known: &[db::Voice], channel: &str) -> Option<String> {
+    known
+        .iter()
+        .filter(|k| k.channel == channel)
+        .map(|k| (k, cosine(print, &k.embedding)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|(_, similarity)| *similarity >= LIVE_MATCH_THRESHOLD)
+        .map(|(k, _)| k.name.clone())
+}
+
+/// Fingerprinting a line starts a Python process; two at a time is plenty.
+static LIVE_PERMITS: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(2));
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveSpeaker {
+    note_id: String,
+    source: ChunkSource,
+    start_ms: u64,
+    name: String,
+}
+
+/// Names one line of the live transcript after a remembered person when its
+/// voice is close enough, and tells the floating box. Does nothing while the
+/// memory knows nobody on that side of the call.
+pub async fn name_live_line(app: AppHandle, note_id: String, source: ChunkSource, start_ms: u64, wav: std::path::PathBuf) {
+    let side = channel(source);
+    let known: Vec<db::Voice> = {
+        let state: State<AppState> = app.state();
+        let conn = state.db.lock();
+        db::voices_all(&conn).unwrap_or_default().into_iter().filter(|v| v.channel == side).collect()
+    };
+    if known.is_empty() {
+        return;
+    }
+    let Ok(_permit) = LIVE_PERMITS.acquire().await else { return };
+    let Ok(Some(print)) = crate::diarize::embed_spans(&app, &wav, &[(0, 3_600_000)]).await else { return };
+    if let Some(name) = live_match(&print.embedding, &known, side) {
+        let _ = app.emit("live_speaker", LiveSpeaker { note_id, source, start_ms, name });
+    }
 }
 
 /// Names the voices of one diarize pass that the user has taught Eardrop.
@@ -377,6 +427,14 @@ mod tests {
         let voices = found(&[("Speaker 1", &[1.0, 0.0, 0.0], 40.0)]);
         assert!(match_voices(&voices, &memory, "mic").is_empty());
         assert_eq!(match_voices(&voices, &memory, "sys").len(), 1);
+    }
+
+    #[test]
+    fn a_live_line_takes_a_name_only_from_its_own_side_and_close_enough() {
+        let memory = [known("Ana", &[1.0, 0.0, 0.0])];
+        assert_eq!(live_match(&[0.8, 0.6, 0.0], &memory, "sys").as_deref(), Some("Ana"), "0.8");
+        assert_eq!(live_match(&[0.5, 0.86, 0.0], &memory, "sys"), None, "0.5");
+        assert_eq!(live_match(&[1.0, 0.0, 0.0], &memory, "mic"), None, "learned on the call side");
     }
 
     #[test]

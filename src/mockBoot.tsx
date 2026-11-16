@@ -1339,7 +1339,12 @@ const LIVE_TURNS: Turn[] = [
   { source: "mic", text: "Thanks, the meeting was detected as soon as the call took the microphone." },
   { source: "sys", text: "Great! The first decision is to run Whisper on the graphics card with Vulkan." },
   { source: "mic", text: "Agreed. The second decision is that summaries and chat always use the local model." },
+  { source: "sys", text: "Perfect, I'll send the notes to the team after the call.", name: "Berni" },
 ];
+const LIVE_NOTES = {
+  actions: ["Berni sends the notes to the team after the call"],
+  decisions: ["Run Whisper on the graphics card with Vulkan", "Summaries and chat always use the local model"],
+};
 
 function liveCase(view: "card" | "pill", turns: Turn[], phase: "recording" | "paused" = "recording"): Scenario {
   const [width, height] = view === "card" ? [420, 380] : [120, 18];
@@ -1355,7 +1360,7 @@ function liveCase(view: "card" | "pill", turns: Turn[], phase: "recording" | "pa
     ),
     render: () =>
       view === "card" ? (
-        <LiveCardView turns={turns} phase={phase} seconds={754} onStop={() => {}} onOpen={() => {}} onHide={() => {}} onClose={() => {}} onResize={() => {}} />
+        <LiveCardView turns={turns} phase={phase} seconds={754} onStop={() => {}} onOpen={() => {}} onHide={() => {}} onClose={() => {}} onResize={() => {}} notes={turns.length ? LIVE_NOTES : undefined} />
       ) : (
         <LivePillView phase={phase} seconds={754} onExpand={() => {}} />
       ),

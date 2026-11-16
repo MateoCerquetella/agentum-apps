@@ -14,7 +14,9 @@ mod wav;
 mod recording;
 mod menubar;
 mod meeting;
+mod meeting_prompt;
 mod live_window;
+mod live_notes;
 mod voices;
 mod deep_link;
 #[cfg(target_os = "macos")]
@@ -484,6 +486,8 @@ where
             live_window::live_window_expand,
             live_window::live_window_close,
             live_window::live_window_show,
+            meeting_prompt::meeting_prompt_answer,
+            meeting_prompt::meeting_prompt_dismiss,
             voices::voices_list,
             voices::voices_forget,
             commands::import_audio,
