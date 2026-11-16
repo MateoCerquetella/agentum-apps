@@ -1,8 +1,8 @@
-//! The floating live transcript. A card opens in the middle of the screen when
-//! recording starts and stays above the meeting app. Hide tucks it into a pill
-//! at the bottom, and the pill brings the card back. Both close once the take
-//! is saved. Driven from `commands::emit_phase`, the funnel every phase change
-//! goes through, as the tray is.
+//! The floating live transcript. A caption strip opens in the middle of the
+//! screen when recording starts and stays above the meeting app. Hide tucks it
+//! into a slim bar at the bottom, and the bar brings it back. Both go away when
+//! the recording stops. Driven from `commands::emit_phase`, the funnel every
+//! phase change goes through, as the tray is.
 //!
 //! Wayland compositors place windows themselves, so there the middle and the
 //! bottom come from the compositor: Hyprland centres a floating window, and a
@@ -81,7 +81,9 @@ pub(crate) fn on_phase(app: &AppHandle, status: &RecordingStatus) {
             drop(take);
             open(app);
         }
-        (Phase::Idle, _) => {
+        // Over once the user stops it: the transcript's tail and the speaker
+        // pass have the note to themselves.
+        (Phase::Stopping | Phase::Diarizing | Phase::Idle, _) => {
             take.note_id = None;
             drop(take);
             for label in [CARD, PILL] {
@@ -157,14 +159,19 @@ fn build(app: &AppHandle, label: &'static str) -> tauri::Result<WebviewWindow> {
     // The frontend reads which note and view before its first render.
     let script = format!("window.__EARDROP_LIVE__ = {boot};");
     let (title, width, height) = if pill {
-        ("Eardrop Live Pill", 230.0, 40.0)
+        ("Eardrop Live Pill", 320.0, 36.0)
     } else {
-        ("Eardrop Live", 380.0, 240.0)
+        ("Eardrop Live", 760.0, 128.0)
     };
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
         .inner_size(width, height)
-        .resizable(false)
+        // GTK sizes a window that isn't resizable to its contents' natural
+        // size, not the size asked for: the pill came out square. A resizable
+        // window held at one size by equal limits is the size asked for.
+        .resizable(cfg!(target_os = "linux"))
+        .min_inner_size(width, height)
+        .max_inner_size(width, height)
         .decorations(false)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
@@ -189,7 +196,7 @@ fn place(window: &WebviewWindow, label: &str) {
     let (Ok(Some(monitor)), Ok(size)) = (window.current_monitor(), window.outer_size()) else {
         return;
     };
-    let margin = (24.0 * monitor.scale_factor()) as i32;
+    let margin = (10.0 * monitor.scale_factor()) as i32;
     let x = monitor.position().x + (monitor.size().width as i32 - size.width as i32) / 2;
     let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - margin;
     let _ = window.set_position(PhysicalPosition::new(x, y));

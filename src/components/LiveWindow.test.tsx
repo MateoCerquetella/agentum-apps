@@ -56,8 +56,10 @@ describe("LiveWindow", () => {
 
     await userEvent.click(screen.getByTitle("Stop recording"));
     expect(stop).toHaveBeenCalled();
-    await userEvent.click(screen.getByTitle("Hide into a small bar at the bottom"));
-    expect(collapse).toHaveBeenCalled();
+    await userEvent.click(screen.getByTitle("Hide into a small bar at the bottom (Esc)"));
+    expect(collapse).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Escape}");
+    expect(collapse).toHaveBeenCalledTimes(2);
   });
 
   it("opens as a pill on the take's phase and time, and brings the card back", async () => {
@@ -68,8 +70,14 @@ describe("LiveWindow", () => {
 
     expect(screen.getByText("Paused")).toBeInTheDocument();
     expect(screen.getByText("1:05")).toBeInTheDocument();
-    expect(screen.queryByTitle("Stop recording")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByTitle("Show the live transcript"));
-    expect(expand).toHaveBeenCalled();
+    await act(async () => {
+      await emit("live_line", { noteId: "note-1", source: "sys", startMs: 0, text: "Let's pick it up after lunch." });
+    });
+    expect(await screen.findByText("Let's pick it up after lunch.")).toBeInTheDocument();
+    expect(screen.getByText("Call")).toBeInTheDocument();
+    await userEvent.click(screen.getByTitle("Show the live transcript (Enter)"));
+    expect(expand).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Enter}");
+    expect(expand).toHaveBeenCalledTimes(2);
   });
 });

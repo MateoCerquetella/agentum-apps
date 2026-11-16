@@ -28,6 +28,7 @@ import { makeNote } from "./test/fixtures";
 import { CommandSnippet } from "./components/CommandSnippet";
 import { ChatPanel } from "./components/ChatPanel";
 import { RecordingBar } from "./components/RecordingBar";
+import { LiveCardView, LivePillView, type Turn } from "./components/LiveWindow";
 import { useNotesStore, useRecordingStore, type ReplayRun } from "./lib/store";
 import { Segmented } from "./pages/settings/components/Segmented";
 import { Toggle } from "./pages/settings/components/Toggle";
@@ -1330,7 +1331,40 @@ function chatPinsCase(pinned: boolean): Scenario {
   };
 }
 
+
+// ---- The floating live transcript: the caption strip and the bar it hides into,
+// framed at their window sizes (src-tauri/src/live_window.rs).
+const LIVE_TURNS: Turn[] = [
+  { source: "sys", text: "Good afternoon everyone, this is the Eardrop live transcription test on Mars." },
+  { source: "mic", text: "Thanks, the meeting was detected as soon as the call took the microphone." },
+  { source: "sys", text: "Great! The first decision is to run Whisper on the graphics card with Vulkan." },
+  { source: "mic", text: "Agreed. The second decision is that summaries and chat always use the local model." },
+];
+
+function liveCase(view: "card" | "pill", turns: Turn[], phase: "recording" | "paused" = "recording"): Scenario {
+  const [width, height] = view === "card" ? [760, 128] : [320, 36];
+  return {
+    wrap: (node) => (
+      <div className="flex-1 flex items-center justify-center">
+        <div style={{ width, height }} className="shadow-xl rounded-lg overflow-hidden">{node}</div>
+      </div>
+    ),
+    render: () =>
+      view === "card" ? (
+        <LiveCardView turns={turns} phase={phase} seconds={754} onStop={() => {}} onOpen={() => {}} onHide={() => {}} />
+      ) : (
+        <LivePillView phase={phase} seconds={754} last={turns[turns.length - 1]} onExpand={() => {}} />
+      ),
+    ipc: {},
+  };
+}
+
 const CASES: Record<string, Scenario> = {
+  "live-card": liveCase("card", LIVE_TURNS),
+  "live-card-empty": liveCase("card", []),
+  "live-card-paused": liveCase("card", LIVE_TURNS.slice(0, 2), "paused"),
+  "live-pill": liveCase("pill", LIVE_TURNS),
+  "live-pill-empty": liveCase("pill", []),
   home: {
     route: "/",
     render: () => null,
