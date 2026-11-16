@@ -12,7 +12,10 @@ use std::process::{Command, Stdio};
 
 const SCRIPT: &str = include_str!("diarize.py");
 const SEG_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2";
-const EMB_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx";
+// WeSpeaker ResNet34, the embedding pyannote's community-1 uses. TitaNet-small
+// told voices apart too poorly on real calls (hundreds of speakers an hour).
+const EMB_FILE: &str = "wespeaker_en_voxceleb_resnet34_LM.onnx";
+const EMB_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx";
 
 fn base_dir() -> PathBuf {
     let data = std::env::var_os("XDG_DATA_HOME")
@@ -38,7 +41,7 @@ fn models_ready(base: &Path) -> bool {
         && base
             .join("sherpa-onnx-pyannote-segmentation-3-0/model.onnx")
             .exists()
-        && base.join("models/nemo_en_titanet_small.onnx").exists()
+        && base.join("models").join(EMB_FILE).exists()
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
@@ -122,7 +125,7 @@ fn download(base: &Path) -> Result<(), String> {
             return Err("extracting the segmentation model failed".into());
         }
     }
-    let embedding = base.join("models/nemo_en_titanet_small.onnx");
+    let embedding = base.join("models").join(EMB_FILE);
     if !embedding.exists() {
         curl(EMB_URL, &embedding)?;
     }

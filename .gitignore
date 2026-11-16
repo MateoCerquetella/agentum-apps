@@ -48,3 +48,6 @@ x-posts/
 
 # Claude Code per-project skills/settings
 .claude/
+
+# Python bytecode from running the Linux diarizer test
+__pycache__/

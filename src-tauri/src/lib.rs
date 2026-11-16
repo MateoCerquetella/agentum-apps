@@ -14,6 +14,7 @@ mod wav;
 mod recording;
 mod menubar;
 mod meeting;
+mod live_window;
 mod deep_link;
 #[cfg(target_os = "macos")]
 mod notifications;

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
+import { listen } from "@tauri-apps/api/event";
 import { ipc, onToggleRecord } from "./ipc";
 import { resolveHotkeyAction } from "./hotkey";
 import { useNotesStore, useRecordingStore } from "./store";
@@ -78,6 +79,20 @@ export function useGlobalShortcuts() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate, location.pathname]);
+
+  // "Open the note" in the floating live window (LiveWindow.tsx).
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    listen<string>("open_note", (e) => navigate(`/note/${e.payload}`)).then((u) => {
+      if (cancelled) u();
+      else unlisten = u;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [navigate]);
 
   // The global record hotkey (#21), when it fires with the window on screen.
   // The backend hands it over rather than deciding, because what it should do

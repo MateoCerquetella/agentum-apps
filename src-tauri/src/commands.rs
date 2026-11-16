@@ -7525,6 +7525,7 @@ fn emit_stopping_progress(app: &AppHandle, note_id: &str, pending: u32, done: u3
 
 fn emit_phase(app: &AppHandle, status: RecordingStatus) {
     let phase = status.phase;
+    crate::live_window::on_phase(app, &status);
     let _ = app.emit("recording_status", status);
     // The tray's icon and its Start/Stop items are driven from here rather than
     // from each call site: this is the one funnel every phase change already

@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
+import { LiveWindow } from "./components/LiveWindow";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { applyCachedPalette } from "./lib/palette";
 // Every typeface a theme can ask for, self-hosted via @fontsource — no external
@@ -36,9 +37,14 @@ applyCachedPalette();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
+      {/* The floating live transcript window is told its note at creation. */}
+      {window.__EARDROP_LIVE_NOTE__ !== undefined ? (
+        <LiveWindow />
+      ) : (
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      )}
     </ErrorBoundary>
   </React.StrictMode>
 );
