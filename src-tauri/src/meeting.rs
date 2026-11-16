@@ -29,6 +29,23 @@ const AUTO_STOP_GRACE: Duration = Duration::from_secs(15);
 /// The setting that records detected meetings without asking.
 pub(crate) const AUTO_RECORD: &str = "auto_record_meetings";
 
+/// One line in `<app log dir>/meeting.log`: what the detector saw and what it
+/// did about it, so a call that went unnoticed can be explained afterwards.
+/// The app's own stderr goes nowhere when the desktop launches it. Started
+/// over past 512 KB.
+pub(crate) fn log(app: &AppHandle, line: &str) {
+    use std::io::Write;
+    let Ok(dir) = app.path().app_log_dir() else { return };
+    let path = dir.join("meeting.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "{} {line}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    }
+}
+
 #[derive(Clone, Serialize)]
 struct Meeting {
     app: Option<String>,
@@ -137,8 +154,16 @@ pub(crate) fn spawn(app: &AppHandle) {
                 continue;
             }
             let phase = crate::menubar::current_phase(&app).unwrap_or(Phase::Idle);
-            if let Some(next) = prompt(current.as_deref(), now.as_deref(), phase) {
-                match plan(&next, auto_record(&app), crate::meeting_prompt::floats()) {
+            let next = prompt(current.as_deref(), now.as_deref(), phase);
+            let chosen = next.as_ref().map(|next| plan(next, auto_record(&app), crate::meeting_prompt::floats()));
+            log(&app, &format!("microphone: {current:?} -> {now:?} while {phase:?}: {chosen:?}"));
+            // A call that left before the start prompt was answered takes the
+            // prompt with it.
+            if now.is_none() && !matches!(phase, Phase::Recording | Phase::Paused) {
+                crate::meeting_prompt::close(&app);
+            }
+            if let (Some(next), Some(chosen)) = (next, chosen) {
+                match chosen {
                     Plan::Record => {
                         if crate::menubar::claim_start(&app) {
                             let title = crate::menubar::headless_note_title(chrono::Local::now());

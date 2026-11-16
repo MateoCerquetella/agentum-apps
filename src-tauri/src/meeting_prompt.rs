@@ -11,8 +11,11 @@ use crate::recording::Phase;
 
 const LABEL: &str = "meeting";
 
-/// How long an unanswered prompt stays.
-const LINGER: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long an unanswered prompt stays at most. A call takes the microphone
+/// on its join screen, often minutes before the meeting starts, so the start
+/// prompt stays until it is answered or the call lets go (meeting.rs); this is
+/// only the backstop.
+const LINGER: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -28,11 +31,17 @@ pub(crate) fn floats() -> bool {
     cfg!(target_os = "linux")
 }
 
+/// Which prompt is the latest, so an earlier one's backstop timer never closes
+/// the one that replaced it.
+static SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Shows the prompt, replacing any earlier one.
 pub(crate) fn show(app: &AppHandle, ask: Ask, meeting_app: &str) {
+    let generation = SHOWN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let boot = serde_json::json!({ "ask": ask, "app": meeting_app });
     let script = format!("window.__EARDROP_MEETING__ = {boot};");
     let handle = app.clone();
+    let meeting_app = meeting_app.to_string();
     let _ = app.run_on_main_thread(move || {
         if let Some(old) = handle.get_webview_window(LABEL) {
             let _ = old.destroy();
@@ -55,6 +64,7 @@ pub(crate) fn show(app: &AppHandle, ask: Ask, meeting_app: &str) {
             .build();
         match built {
             Ok(window) => {
+                crate::meeting::log(&handle, &format!("prompt {ask:?} for {meeting_app} opened"));
                 #[cfg(not(target_os = "macos"))]
                 let _ = window.remove_menu();
                 // Top centre of its screen. Wayland compositors place windows
@@ -67,13 +77,23 @@ pub(crate) fn show(app: &AppHandle, ask: Ask, meeting_app: &str) {
                 let app = handle.clone();
                 let shown = window.label().to_string();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(LINGER).await;
+                    // Where the compositor really put it, once it has mapped.
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     if let Some(w) = app.get_webview_window(&shown) {
+                        let visible = w.is_visible().unwrap_or(false);
+                        crate::meeting::log(&app, &format!("prompt is up: visible {visible}"));
+                    }
+                    tokio::time::sleep(LINGER).await;
+                    if SHOWN.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    if let Some(w) = app.get_webview_window(&shown) {
+                        crate::meeting::log(&app, "prompt unanswered, closed");
                         let _ = w.close();
                     }
                 });
             }
-            Err(e) => eprintln!("[meeting] prompt: {e}"),
+            Err(e) => crate::meeting::log(&handle, &format!("prompt {ask:?} for {meeting_app} failed to open: {e}")),
         }
     });
 }
@@ -87,6 +107,9 @@ pub(crate) fn close(app: &AppHandle) {
 /// A recording starting answers "record it?", and one ending answers "stop?".
 pub(crate) fn on_phase(app: &AppHandle, phase: Phase) {
     if matches!(phase, Phase::Starting | Phase::Recording | Phase::Stopping | Phase::Idle) {
+        if app.get_webview_window(LABEL).is_some() {
+            crate::meeting::log(app, &format!("prompt closed by {phase:?}"));
+        }
         close(app);
     }
 }
@@ -94,6 +117,7 @@ pub(crate) fn on_phase(app: &AppHandle, phase: Phase) {
 /// The prompt's main button: record the meeting into a new note, or stop.
 #[tauri::command]
 pub fn meeting_prompt_answer(app: AppHandle, ask: Ask) {
+    crate::meeting::log(&app, &format!("prompt answered: {ask:?}"));
     close(&app);
     match ask {
         Ask::Start => {
@@ -113,5 +137,6 @@ pub fn meeting_prompt_answer(app: AppHandle, ask: Ask) {
 /// Not now.
 #[tauri::command]
 pub fn meeting_prompt_dismiss(app: AppHandle) {
+    crate::meeting::log(&app, "prompt dismissed: Not now");
     close(&app);
 }
