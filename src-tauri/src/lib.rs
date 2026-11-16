@@ -11,6 +11,7 @@ mod echo;
 mod languages;
 mod presets;
 mod wav;
+mod kept_audio;
 mod recording;
 mod menubar;
 mod meeting;
@@ -258,6 +259,8 @@ where
             }
             // People named in notes from before the voice memory, learned once.
             tauri::async_runtime::spawn(voices::backfill(app.handle().clone()));
+            // Decoded copies of kept audio a reader left when the app stopped.
+            kept_audio::remove_stale_copies();
             // One-shot migration of the legacy single-custom-prompt setting
             // into the summary_prompts table. Same flag-guarded shape as the
             // migration above.

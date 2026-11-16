@@ -1314,19 +1314,24 @@ pub(crate) async fn upload_note_audio(app: &tauri::AppHandle, note_id: &str) -> 
 
     // Wait for write_playback_assets to produce the file (post-stop diarize can
     // take a while on long recordings). Bounded; give up quietly if never ready.
-    let path = playback_path(app, note_id)?;
-    let mut ready = false;
+    // The mix as kept, Opus or WAV; the server's audio field takes WAV, so an
+    // Opus mix goes up decoded (`kept_audio::wav_bytes`).
+    let dir = playback_path(app, note_id)?.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let mut ready = None;
     for _ in 0..40 {
-        if path.exists() {
-            ready = true;
+        if let Some(mix) = crate::kept_audio::find(&dir, "playback") {
+            ready = Some(mix);
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     }
-    if !ready {
+    let Some(mix) = ready else {
         return Ok(());
-    }
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    };
+    let bytes = tokio::task::spawn_blocking(move || crate::kept_audio::wav_bytes(&mix))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
 
     let (base, session) = ensure_session(&state).await?;
     // The note record syncs asynchronously post-stop; wait for it to exist.
@@ -1379,8 +1384,8 @@ pub(crate) async fn download_note_audio(app: &tauri::AppHandle, note_id: &str) -
         return Ok(false);
     }
     let path = playback_path(app, note_id)?;
-    if path.exists() {
-        return Ok(true); // already local
+    if path.parent().and_then(|dir| crate::kept_audio::find(dir, "playback")).is_some() {
+        return Ok(true); // already local, as WAV or Opus
     }
     let (base, session) = ensure_session(&state).await?;
     let Some((pb_id, filename)) = find_note_remote(&base, &session.token, note_id, &workspace).await?
@@ -1546,8 +1551,18 @@ fn retain_safe_sessions(records: Vec<RemoteSession>) -> Vec<RemoteSession> {
 fn local_present_assets(session_dir: &std::path::Path) -> Vec<crate::sessions::AssetField> {
     crate::sessions::AssetField::ALL
         .into_iter()
-        .filter(|f| session_dir.join(f.file_name()).exists())
+        .filter(|f| local_asset(session_dir, *f).is_some())
         .collect()
+}
+
+/// The file on disk for one asset. Audio is kept as Opus or WAV (kept_audio.rs)
+/// and found in either form; the rest by its own name.
+fn local_asset(session_dir: &std::path::Path, field: crate::sessions::AssetField) -> Option<std::path::PathBuf> {
+    if field.is_audio() {
+        return crate::kept_audio::find(session_dir, field.field());
+    }
+    let path = session_dir.join(field.file_name());
+    path.exists().then_some(path)
 }
 
 /// Which asset fields the remote record already holds a file for.
@@ -1658,8 +1673,14 @@ pub(crate) async fn upload_note_sessions(
         let mut form = reqwest::multipart::Form::new();
         let mut any = false;
         for field in plan {
-            let path = dir.join(field.file_name());
-            let Ok(bytes) = std::fs::read(&path) else { continue };
+            let Some(path) = local_asset(dir, field) else { continue };
+            // The server's audio fields take WAV, so Opus goes up decoded.
+            let read = if field.is_audio() {
+                tokio::task::spawn_blocking(move || crate::kept_audio::wav_bytes(&path)).await.ok().and_then(Result::ok)
+            } else {
+                std::fs::read(&path).ok()
+            };
+            let Some(bytes) = read else { continue };
             let part = reqwest::multipart::Part::bytes(bytes)
                 .file_name(field.file_name())
                 .mime_str(field.mime())
@@ -1773,7 +1794,7 @@ pub(crate) async fn download_note_sessions(app: &tauri::AppHandle, note_id: &str
             let stamp = std::fs::read_to_string(&stamp_path).ok();
             if !crate::sessions::should_fetch_asset(
                 field,
-                dest.exists(),
+                local_asset(&dir, field).is_some(),
                 stamp.as_deref(),
                 &filename,
             ) {

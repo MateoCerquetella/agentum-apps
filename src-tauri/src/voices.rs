@@ -282,11 +282,10 @@ async fn learn_from_note(app: &AppHandle, note_id: &str, name: &str) -> anyhow::
     let mut sum: Vec<f32> = Vec::new();
     let mut seconds = 0.0;
     for (dir, by_source) in &takes {
-        let (Some(spans), wav) = (by_source.get(&channel), dir.join(format!("{channel}.wav"))) else { continue };
-        if !wav.exists() {
-            continue;
-        }
-        let Some(print) = crate::diarize::embed_spans(app, &wav, spans).await? else { continue };
+        let Some(spans) = by_source.get(&channel) else { continue };
+        // A decoded copy when the take is stored as Opus, gone after this take.
+        let Some(wav) = crate::kept_audio::take_wav(dir, &channel).await? else { continue };
+        let Some(print) = crate::diarize::embed_spans(app, wav.path(), spans).await? else { continue };
         if sum.is_empty() {
             sum = vec![0.0; print.embedding.len()];
         }

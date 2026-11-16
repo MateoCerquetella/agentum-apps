@@ -97,6 +97,15 @@ sha2 = "0.10"
 base64 = "0.22"
 # `humla://` links. Same minor as `@tauri-apps/plugin-deep-link` in package.json.
 tauri-plugin-deep-link = "~2.4"
+# Kept recordings are stored compressed (kept_audio.rs): the mic and call audio
+# as FLAC (flacenc writes, claxon reads, both pure Rust), the playback mix as
+# Ogg Opus. opus builds libopus from its bundled source with cmake, which
+# whisper-rs already needs, and links it in, so the app has no libopus to find
+# at run time. ogg is pure Rust.
+opus = "0.4"
+ogg = "0.9"
+flacenc = { version = "0.5", default-features = false, features = ["par"] }
+claxon = "0.4"
 
 [dev-dependencies]
 tempfile = "3"

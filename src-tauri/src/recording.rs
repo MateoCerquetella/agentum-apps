@@ -918,6 +918,9 @@ pub struct StopTimings {
     /// The echo pass over every hybrid take inside `unify_ms`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unify_echo_ms: Option<u64>,
+    /// The take's kept WAVs compressed to Opus (kept_audio.rs), its streams
+    /// side by side.
+    pub compress_audio_ms: u64,
     pub temp_cleanup_ms: u64,
     pub total_ms: u64,
     #[serde(skip)]
@@ -933,7 +936,7 @@ impl StopTimings {
     /// One-line stderr summary of the chain, printed on every stop.
     pub fn summary(&self) -> String {
         format!(
-            "stop timings: total={}ms sidecar={} reader={} drain={} ({} pending) keep_audio={} detect_lang={} echo={} diarize_mic={} diarize_sys={} playback={} finalize={} unify={} unify_echo={} cleanup={}",
+            "stop timings: total={}ms sidecar={} reader={} drain={} ({} pending) keep_audio={} detect_lang={} echo={} diarize_mic={} diarize_sys={} playback={} finalize={} unify={} unify_echo={} compress_audio={} cleanup={}",
             self.total_ms,
             self.sidecar_shutdown_ms,
             self.reader_wait_ms,
@@ -948,6 +951,7 @@ impl StopTimings {
             self.finalize_session_ms,
             self.unify_ms,
             or_dash(self.unify_echo_ms),
+            self.compress_audio_ms,
             self.temp_cleanup_ms,
         )
     }
@@ -2357,6 +2361,7 @@ mod tests {
             finalize_session_ms: 12,
             unify_ms: 0,
             unify_echo_ms: None,
+            compress_audio_ms: 2_100,
             temp_cleanup_ms: 7,
             total_ms: 30_484,
             diagnostics_path: Some(PathBuf::from("/tmp/community1-mic.json")),
@@ -2375,11 +2380,13 @@ mod tests {
             "playback_assets_ms",
             "finalize_session_ms",
             "unify_ms",
+            "compress_audio_ms",
             "temp_cleanup_ms",
             "total_ms",
         ] {
             assert!(timings[key].is_u64(), "{key} must be an integer millisecond count");
         }
+        assert!(t.summary().contains(" compress_audio=2100 "), "{}", t.summary());
         assert_eq!(timings["diarize_mic_ms"], 21_000);
         // A stream that wasn't diarized says nothing rather than zero.
         assert!(timings.get("diarize_sys_ms").is_none());

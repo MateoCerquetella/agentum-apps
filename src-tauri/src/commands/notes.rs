@@ -156,6 +156,11 @@ pub(crate) fn purge_note_assets_best_effort(app: &AppHandle, note_id: &str) {
     if let Err(e) = purge_note_assets(&base, note_id) {
         eprintln!("purge: could not remove note {note_id}'s files: {e}");
     }
+    // The player may hold a decoded copy of its audio; the cache keeps only a
+    // few, so it is simply emptied.
+    if let Ok(cache) = crate::commands::playable_cache_dir(app) {
+        crate::kept_audio::clear_playable(&cache);
+    }
 }
 
 /// For the end of a chain that writes a note's files, after its last write: a

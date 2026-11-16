@@ -8,11 +8,16 @@
 //! recordings/<note_id>/
 //!   sessions.json                       # ordered manifest (this file)
 //!   <session_uuid>/
-//!     playback.wav                      # mixed mono 16k WAV for the player
+//!     playback.opus                     # mixed mono 16k mix for the player
 //!     timeline.jsonl                    # per-chunk timeline (offset labels)
-//!     mic.wav / sys.wav                 # retained source streams (opt-in / auto)
+//!     mic.flac / sys.flac               # retained source streams (opt-in / auto)
 //!     chunks.json                       # chunk timings for re-diarize
 //! ```
+//!
+//! The audio is compressed once a take's post-stop chain has finished: the
+//! sources losslessly, the mix as Opus. Takes recorded before that, and audio
+//! synced from another device, are WAV; `crate::kept_audio` finds any of the
+//! forms and hands readers a WAV.
 //!
 //! Ordering lives *only* in the manifest (`index`), never in the path.
 //!
@@ -43,12 +48,15 @@ const MANIFEST_VERSION: u32 = 1;
 
 /// Per-chunk / per-source asset filenames living inside a session dir (or,
 /// for a legacy note, flat in the recordings dir).
-pub const ASSET_FILES: [&str; 5] = [
+pub const ASSET_FILES: [&str; 8] = [
     "playback.wav",
     "timeline.jsonl",
     "mic.wav",
     "sys.wav",
     "chunks.json",
+    "playback.opus",
+    "mic.flac",
+    "sys.flac",
 ];
 
 /// One recording session's metadata, as persisted in `sessions.json` and
@@ -220,10 +228,10 @@ pub fn has_flat_assets(recordings_dir: &Path) -> bool {
 
 fn flat_streams(recordings_dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    if recordings_dir.join("mic.wav").exists() {
+    if crate::kept_audio::find(recordings_dir, "mic").is_some() {
         out.push("mic".to_string());
     }
-    if recordings_dir.join("sys.wav").exists() {
+    if crate::kept_audio::find(recordings_dir, "sys").is_some() {
         out.push("sys".to_string());
     }
     // A legacy note always has a playback.wav even when the raw source WAVs
@@ -699,8 +707,9 @@ pub fn session_download_plan(keep_audio: bool) -> Vec<AssetField> {
     plan
 }
 
-/// Every stored audio file under one note's recordings dir: `*.wav` flat in the
-/// dir and in every immediate subdir, sorted for stable output.
+/// Every stored audio file under one note's recordings dir: `*.wav` and
+/// `*.opus` flat in the dir and in every immediate subdir, sorted for stable
+/// output.
 ///
 /// Deliberately a filesystem sweep rather than a walk of
 /// [`resolve_sessions`] × [`AssetField`]. Once a `sessions.json` exists the
@@ -717,11 +726,7 @@ pub fn stored_audio_files(recordings_dir: &Path) -> Vec<PathBuf> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
-            {
+            if path.is_file() && crate::kept_audio::is_audio_file(&path) {
                 out.push(path);
             }
         }
@@ -820,9 +825,9 @@ pub fn session_has_replayable_audio(session_dir: &Path) -> bool {
 /// take. Each is a separate pass over the take's audio, which is what weights
 /// the run's progress (#146).
 pub fn replayable_stream_count(session_dir: &Path) -> u32 {
-    ["mic.wav", "sys.wav"]
+    ["mic", "sys"]
         .iter()
-        .filter(|f| session_dir.join(f).exists())
+        .filter(|name| crate::kept_audio::find(session_dir, name).is_some())
         .count() as u32
 }
 
@@ -1925,6 +1930,29 @@ mod tests {
 
         touch(&dir.join("sys.wav"));
         assert!(session_has_replayable_audio(&dir));
+    }
+
+    #[test]
+    fn a_compressed_take_is_audio_and_replayable_like_a_wav_one() {
+        // kept_audio stores a finished take compressed (FLAC sources, an Opus
+        // mix); everything that asks "is there audio" or "can it be replayed"
+        // has to keep answering yes, and "Delete stored audio" has to find the
+        // compressed files to remove them.
+        let tmp = TempDir::new().unwrap();
+        let rec = recordings_dir(tmp.path(), "note1");
+        let dir = rec.join("aaaaaaaa-0000-0000-0000-000000000001");
+        touch(&dir.join("playback.opus"));
+        touch(&dir.join("timeline.jsonl"));
+        assert!(session_has_audio(&dir));
+        assert!(!session_has_replayable_audio(&dir), "the mix alone can't be replayed");
+        touch(&dir.join("mic.flac"));
+        touch(&dir.join("sys.wav"));
+        assert_eq!(replayable_stream_count(&dir), 2);
+        assert_eq!(stored_audio_files(&rec).len(), 3);
+        assert_eq!(stored_audio_totals(rec.parent().unwrap()).files, 3);
+        assert_eq!(delete_stored_audio(&rec), 3);
+        assert!(!session_has_audio(&dir));
+        assert!(dir.join("timeline.jsonl").exists(), "text stays");
     }
 
     #[test]

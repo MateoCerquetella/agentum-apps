@@ -100,19 +100,21 @@ pub fn note_audio_dir(app: AppHandle, note_id: String) -> Result<String, String>
 /// keep_audio was off at recording time, or after a manual cleanup.
 #[tauri::command]
 pub fn note_audio_files(app: AppHandle, note_id: String) -> Result<Vec<String>, String> {
-    // Retained WAVs now live inside per-session subdirs (or flat for legacy
-    // notes). Scan every resolved session dir so the "Audio" Finder affordance
-    // still lights up when any take kept its source audio.
+    // Retained audio now lives inside per-session subdirs (or flat for legacy
+    // notes), as WAV or compressed (kept_audio.rs). Scan every resolved session
+    // dir so the "Audio" Finder affordance and Re-diarize still light up when
+    // any take kept its source audio.
     let app_dir = app.path().app_data_dir().map_err(err)?;
     let recordings = crate::sessions::recordings_dir(&app_dir, &note_id);
     let mut out = std::collections::BTreeSet::<String>::new();
     for (_, dir) in crate::sessions::resolve_sessions(&recordings) {
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
+                if !crate::kept_audio::is_audio_file(&entry.path()) {
+                    continue;
+                }
                 if let Some(name) = entry.file_name().to_str() {
-                    if name.ends_with(".wav") {
-                        out.insert(name.to_string());
-                    }
+                    out.insert(name.to_string());
                 }
             }
         }
@@ -154,22 +156,21 @@ pub fn open_in_finder(app: AppHandle, path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Path to the per-note `playback.wav` if it exists. The frontend
+/// Path to the per-note playback mix if it exists. The frontend
 /// converts this to a `tauri://` URL via `convertFileSrc` and feeds it
 /// to an `<audio>` element. Always present for recordings made on
 /// builds that include the playback feature; missing for older notes.
+/// A mix stored as Opus comes back as its decoded copy in the cache
+/// (`super::playable_path`).
 #[tauri::command]
-pub fn note_playback_path(app: AppHandle, note_id: String) -> Result<Option<String>, String> {
-    // Back-compat single-file resolver: the latest session's playback.wav
+pub async fn note_playback_path(app: AppHandle, note_id: String) -> Result<Option<String>, String> {
+    // Back-compat single-file resolver: the latest session's mix
     // (falling back to the flat legacy path for pre-#16 notes). The
     // session-aware player prefers `note_session_playback_path`.
     let app_dir = app.path().app_data_dir().map_err(err)?;
     let recordings = crate::sessions::recordings_dir(&app_dir, &note_id);
-    let path = crate::sessions::latest_session_dir(&recordings).join("playback.wav");
-    if !path.exists() {
-        return Ok(None);
-    }
-    Ok(path.to_str().map(|s| s.to_string()))
+    let dir = crate::sessions::latest_session_dir(&recordings);
+    super::playable_path(&app, crate::kept_audio::find(&dir, "playback")).await
 }
 
 /// What a "delete stored audio for existing notes" sweep would remove (#24):
@@ -203,6 +204,10 @@ pub fn delete_stored_audio(app: AppHandle) -> Result<usize, String> {
             removed += n;
             super::note_changed_for_sync(&app, note_id);
         }
+    }
+    // The player's decoded copies are recordings too.
+    if let Ok(cache) = super::playable_cache_dir(&app) {
+        crate::kept_audio::clear_playable(&cache);
     }
     Ok(removed)
 }

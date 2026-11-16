@@ -172,6 +172,32 @@ pub fn pcm16_mono_16k_data(path: &std::path::Path) -> anyhow::Result<(u64, u64)>
     }
 }
 
+/// The samples of a 16 kHz mono 16-bit PCM WAV, for a caller off the async
+/// runtime. Any other format is refused, as [`pcm16_mono_16k_data`] refuses it.
+pub fn read_pcm16_mono_16k_blocking(path: &std::path::Path) -> anyhow::Result<Vec<i16>> {
+    use std::io::{Read, Seek};
+    let (offset, len) = pcm16_mono_16k_data(path)?;
+    let mut file = std::fs::File::open(path)?;
+    file.seek(std::io::SeekFrom::Start(offset))?;
+    let mut bytes = vec![0u8; len as usize];
+    file.read_exact(&mut bytes)?;
+    Ok(bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())
+}
+
+/// Write 16-bit samples as a 16 kHz mono PCM WAV, for a caller off the async
+/// runtime.
+pub fn write_pcm16_mono_16k_blocking(path: &std::path::Path, samples: &[i16]) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(path)?);
+    writer.write_all(&pcm16_header(samples.len()))?;
+    for chunk in samples.chunks(1 << 16) {
+        let bytes: Vec<u8> = chunk.iter().flat_map(|s| s.to_le_bytes()).collect();
+        writer.write_all(&bytes)?;
+    }
+    writer.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    Ok(())
+}
+
 /// Join 16 kHz mono 16-bit PCM WAVs end to end into one at `out`, copying
 /// each file's samples through without decoding them, so an hour of audio is
 /// never in memory. Returns the samples written.

@@ -1,5 +1,6 @@
 use crate::db;
 use crate::diarize;
+use crate::kept_audio;
 use crate::local_whisper;
 use crate::sessions;
 use crate::wav;
@@ -189,11 +190,7 @@ async fn rediarize_note_inner(app: AppHandle, note_id: String) -> Result<(), Str
         .last()
         .map(|(e, _)| e.id.clone())
         .unwrap_or_else(|| sessions::LEGACY_SESSION_ID.to_string());
-    let mic_path = audio_dir.join("mic.wav");
-    let sys_path = audio_dir.join("sys.wav");
-    let mic_wav = if mic_path.exists() { Some(mic_path) } else { None };
-    let sys_wav = if sys_path.exists() { Some(sys_path) } else { None };
-    if mic_wav.is_none() && sys_wav.is_none() {
+    if kept_audio::find(&audio_dir, "mic").is_none() && kept_audio::find(&audio_dir, "sys").is_none() {
         return Err(
             "No saved audio for this note. Turn on Keep recorded audio in Settings → Recording before recording, then try again on a new recording."
                 .to_string(),
@@ -213,6 +210,11 @@ async fn rediarize_note_inner(app: AppHandle, note_id: String) -> Result<(), Str
         return Err(DIARIZE_MODEL_MISSING.to_string());
     }
 
+    // A take stored as Opus is read from decoded copies, gone when this returns.
+    let mic = kept_audio::take_wav(&audio_dir, "mic").await.map_err(err)?;
+    let sys = kept_audio::take_wav(&audio_dir, "sys").await.map_err(err)?;
+    let mic_wav = mic.as_ref().map(|w| w.path().to_path_buf());
+    let sys_wav = sys.as_ref().map(|w| w.path().to_path_buf());
     let progress = ChainProgress::Rediarize { note_id: note_id.clone() };
     rediarize_apply_to_chunks(
         app,
@@ -781,9 +783,10 @@ async fn rediarize_apply_to_chunks(
     let label_offset = prior_sessions_speaker_offset(&app, &note_id, &session_id);
 
     // Refresh the playback timeline so highlighting reflects the new labels.
-    // The mixed playback.wav is rebuilt too — cheap, idempotent. Write it
-    // FIRST, then rebuild the full DB transcript from every session's timeline
-    // (so earlier takes are preserved), matching the per-chunk edit path.
+    // A take that has no mix yet gets one; an existing mix is left as it is
+    // (see `write_playback_assets`). Write it FIRST, then rebuild the full DB
+    // transcript from every session's timeline (so earlier takes are
+    // preserved), matching the per-chunk edit path.
     let timeline = serialize_timeline(&chunks, split_chunk.as_ref(), label_offset);
     progress.step(&app, Step::WritingPlayback);
     let t_playback = std::time::Instant::now();
@@ -1145,7 +1148,7 @@ pub fn note_sessions(app: AppHandle, note_id: String) -> Result<Vec<NoteSession>
             started_at: e.started_at,
             duration_ms: e.duration_ms,
             streams: e.streams,
-            has_playback: dir.join("playback.wav").exists(),
+            has_playback: kept_audio::find(&dir, "playback").is_some(),
             can_transcribe: !e.transcribed && sessions::session_has_replayable_audio(&dir),
             can_retranscribe: sessions::session_has_replayable_audio(&dir),
         })
@@ -1182,11 +1185,14 @@ pub fn notes_with_recordings(app: AppHandle) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Path to a specific session's `playback.wav`, or `None` when absent. The
+/// Path to a specific session's playback mix, or `None` when absent. The
 /// frontend feeds this through `convertFileSrc` into the `<audio>` element
-/// when the user switches the carousel to that session.
+/// when the user switches the carousel to that session. A mix stored as Opus
+/// is decoded once into the cache dir ([`kept_audio::playable`]), since
+/// neither webview is sure to play Ogg Opus; async so that decode never runs
+/// on the main thread.
 #[tauri::command]
-pub fn note_session_playback_path(
+pub async fn note_session_playback_path(
     app: AppHandle,
     note_id: String,
     session_id: String,
@@ -1196,11 +1202,24 @@ pub fn note_session_playback_path(
     let Some(dir) = sessions::resolve_session_dir(&recordings, &session_id) else {
         return Ok(None);
     };
-    let path = dir.join("playback.wav");
-    if !path.exists() {
-        return Ok(None);
-    }
+    playable_path(&app, kept_audio::find(&dir, "playback")).await
+}
+
+/// What the player opens for a kept mix, if there is one.
+pub(crate) async fn playable_path(app: &AppHandle, mix: Option<PathBuf>) -> Result<Option<String>, String> {
+    let Some(mix) = mix else { return Ok(None) };
+    let cache = playable_cache_dir(app)?;
+    let path = tokio::task::spawn_blocking(move || kept_audio::playable(&mix, &cache))
+        .await
+        .map_err(err)?
+        .map_err(err)?;
     Ok(path.to_str().map(|s| s.to_string()))
+}
+
+/// Where the player's decoded copies of Opus mixes live. In the asset scope
+/// (tauri.conf.json) beside the recordings themselves.
+pub(crate) fn playable_cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_cache_dir().map_err(err)?.join("playback"))
 }
 
 /// Parse a `timeline.jsonl` into raw JSON values, skipping blank/malformed
@@ -3386,6 +3405,7 @@ async fn post_stop_chain_inner(
             clear_temp_dir(temp_dir, clock).await;
             return;
         }
+        compress_kept_audio(&app, &note_id, &session_id, clock).await;
         let t_finalize = std::time::Instant::now();
         finalize_session(
             &app,
@@ -3493,6 +3513,9 @@ async fn post_stop_chain_inner(
         Err(e) => eprintln!("unify: failed, keeping per-take labels: {e}"),
     }
     clock.record(|t| t.unify_ms = ms_since(t_unify));
+    // Last of the steps that read the take's WAVs, so they are compressed now,
+    // before Idle hands the note back and before sync uploads the take.
+    compress_kept_audio(&app, &note_id, &session_id, clock).await;
     // The pipeline wrote the transcript directly (per-chunk during capture,
     // then the labelled rewrite), bypassing the notes_* commands — so push it
     // to the cloud now. Covers every diarize_and_apply exit path.
@@ -3505,6 +3528,26 @@ async fn post_stop_chain_inner(
     // Now that every step that needs the WAVs has finished, drop the temp dir.
     // Best-effort: a leftover dir is harmless.
     clear_temp_dir(temp_dir, clock).await;
+}
+
+/// Store the take's kept WAVs as Opus (kept_audio.rs), its streams side by
+/// side, timed. No step of its own on the bar: an hour of a call takes about
+/// ten seconds, too short to be worth a label. A stream that can't be
+/// compressed stays a WAV, which everything still reads.
+async fn compress_kept_audio(app: &AppHandle, note_id: &str, session_id: &str, clock: &StopClock) {
+    if !keep_audio_enabled(app) {
+        return;
+    }
+    let Ok(app_dir) = app.path().app_data_dir() else { return };
+    let dir = sessions::session_write_dir(&sessions::recordings_dir(&app_dir, note_id), session_id);
+    if !dir.is_dir() {
+        return;
+    }
+    let t = std::time::Instant::now();
+    for line in kept_audio::compress_take(&dir).await {
+        eprintln!("keep_audio: {line}");
+    }
+    clock.record(|x| x.compress_audio_ms = ms_since(t));
 }
 
 /// Drop the capture's temp dir, timed. Best-effort — a leftover dir is
@@ -4302,10 +4345,12 @@ async fn transcribe_takes(
         // At least one of these exists — `takes_to_transcribe` filtered on it,
         // so a take whose audio was swept away by "Delete stored audio" never
         // reaches here and never produced a button either.
-        let mic = dir.join("mic.wav");
-        let sys = dir.join("sys.wav");
-        let mic_wav = mic.exists().then_some(mic);
-        let sys_wav = sys.exists().then_some(sys);
+        // A take stored as Opus is replayed from decoded copies, which go at
+        // the end of this take's turn of the loop.
+        let mic_copy = kept_audio::take_wav(&dir, "mic").await.map_err(err)?;
+        let sys_copy = kept_audio::take_wav(&dir, "sys").await.map_err(err)?;
+        let mic_wav = mic_copy.as_ref().map(|w| w.path().to_path_buf());
+        let sys_wav = sys_copy.as_ref().map(|w| w.path().to_path_buf());
 
         // One sink for the whole take: its two streams share a chunk log (the
         // diarize pass has to see both to tell an in-person meeting from a
@@ -5574,7 +5619,11 @@ async fn write_playback_assets(
         return;
     };
 
-    if keep_audio_enabled(app) {
+    // A take's mix is made once, from the streams as captured. Re-diarize and
+    // re-transcribe read the kept streams back, which for a take stored as
+    // Opus are decoded copies: mixing those and compressing the mix again
+    // would lose a little more each time, for a mix that hasn't changed.
+    if keep_audio_enabled(app) && kept_audio::find(&target, "playback").is_none() {
         if let Err(e) = build_playback_wav(mic_wav, sys_wav, &target.join("playback.wav")).await {
             eprintln!("playback: build_playback_wav: {e}");
         }
@@ -6172,6 +6221,20 @@ struct UnifyCandidate {
     dir: PathBuf,
     chunks: Vec<ChunkRecord>,
     mode: SessionMode,
+    /// Decoded copies of a take stored as Opus, made once the pass knows it
+    /// runs and removed with the candidate.
+    mic: Option<kept_audio::WavFile>,
+    sys: Option<kept_audio::WavFile>,
+}
+
+impl UnifyCandidate {
+    /// The take's kept stream `name` as a WAV the pass can read.
+    fn wav(&self, name: &str) -> PathBuf {
+        let copy = if name == "mic" { &self.mic } else { &self.sys };
+        copy.as_ref()
+            .map(|w| w.path().to_path_buf())
+            .unwrap_or_else(|| self.dir.join(format!("{name}.wav")))
+    }
 }
 
 /// Concatenate 16 kHz mono WAVs into `out`, returning each input's start
@@ -6275,11 +6338,11 @@ pub(crate) async fn unify_note_speakers(
         } else {
             Vec::new()
         };
-        let has_mic = dir.join("mic.wav").exists();
-        let has_sys = dir.join("sys.wav").exists();
+        let has_mic = kept_audio::find(&dir, "mic").is_some();
+        let has_sys = kept_audio::find(&dir, "sys").is_some();
         match session_mode(&chunks) {
             Some(mode) if session_unifiable(mode, has_mic, has_sys) => {
-                unifiable.push(UnifyCandidate { entry, dir, chunks, mode });
+                unifiable.push(UnifyCandidate { entry, dir, chunks, mode, mic: None, sys: None });
             }
             _ => frozen_dirs.push(dir),
         }
@@ -6290,6 +6353,11 @@ pub(crate) async fn unify_note_speakers(
             unifiable.len()
         );
         return Ok(None);
+    }
+
+    for take in &mut unifiable {
+        take.mic = kept_audio::take_wav(&take.dir, "mic").await?;
+        take.sys = kept_audio::take_wav(&take.dir, "sys").await?;
     }
 
     // Concat WAVs are scratch files — never inside the session dirs. Unique per
@@ -6327,7 +6395,7 @@ async fn unify_apply(
     let sys_paths: Vec<PathBuf> = unifiable
         .iter()
         .filter(|c| c.mode != SessionMode::MicOnly)
-        .map(|c| c.dir.join("sys.wav"))
+        .map(|c| c.wav("sys"))
         .collect();
     let mic_concat = tmp.join("mic-concat.wav");
     let sys_concat = tmp.join("sys-concat.wav");
@@ -6336,7 +6404,7 @@ async fn unify_apply(
     let mic_paths: Vec<PathBuf> = mic_takes
         .iter()
         .zip(&echoes)
-        .map(|(take, echo)| echo.mic_input(&take.dir.join("mic.wav")).to_path_buf())
+        .map(|(take, echo)| echo.mic_input(&take.wav("mic")).to_path_buf())
         .collect();
     // Named a stream at a time: each stream's concat and its diarize are
     // announced together, so the label names the work actually running.
@@ -6478,8 +6546,8 @@ async fn cancel_each_takes_echo(
     let mut nth = 0;
     let mut echoes = Vec::with_capacity(mic_takes.len());
     for take in mic_takes {
-        let sys = (take.mode == SessionMode::Hybrid).then(|| take.dir.join("sys.wav"));
-        let echo = EchoPass::run(Some(&take.dir.join("mic.wav")), sys.as_deref(), || {
+        let sys = (take.mode == SessionMode::Hybrid).then(|| take.wav("sys"));
+        let echo = EchoPass::run(Some(&take.wav("mic")), sys.as_deref(), || {
             nth += 1;
             progress.report(app, StepReport::counted(Step::RemovingEcho, nth, hybrid));
         })
@@ -11328,6 +11396,8 @@ mod unify_tests {
             dir: PathBuf::new(),
             chunks: Vec::new(),
             mode,
+            mic: None,
+            sys: None,
         }
     }
 

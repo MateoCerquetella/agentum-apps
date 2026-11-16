@@ -207,21 +207,20 @@ pub struct TakeAudio {
     pub duration_ms: Option<u64>,
 }
 
-/// A note's takes in order, each with the `playback.wav` it still has and that
+/// A note's takes in order, each with the playback mix it still has and that
 /// file's length. Index 0 is the "Earlier transcript" repair session, which was
-/// never a take and has no audio, so it isn't listed. `playback.wav` is the file
-/// the player plays: both streams mixed, and the one a take keeps whichever way
-/// it was captured, imported or synced. A file the join couldn't copy through
-/// counts as missing, so the list and the saved file always agree.
+/// never a take and has no audio, so it isn't listed. The mix is the file the
+/// player plays: both streams mixed, and the one a take keeps whichever way it
+/// was captured, imported or synced, as Opus or (older takes, synced audio)
+/// WAV. A file the join couldn't read counts as missing, so the list and the
+/// saved file always agree.
 fn note_audio_takes(recordings: &Path) -> Vec<(u32, Option<(PathBuf, u64)>)> {
     crate::sessions::resolve_sessions(recordings)
         .into_iter()
         .filter(|(entry, _)| entry.index > 0)
         .map(|(entry, dir)| {
-            let path = dir.join("playback.wav");
-            let audio = crate::wav::pcm16_mono_16k_data(&path)
-                .ok()
-                .map(|(_, bytes)| (path, bytes / 32));
+            let audio = crate::kept_audio::find(&dir, "playback")
+                .and_then(|path| crate::kept_audio::duration_ms(&path).map(|ms| (path, ms)));
             (entry.index, audio)
         })
         .collect()
@@ -261,8 +260,15 @@ pub(crate) fn write_note_audio(sources: &[PathBuf], format: AudioFormat, dest: &
     }
     let scratch = Scratch(std::env::temp_dir().join(format!("humla-audio-{}", uuid::Uuid::new_v4())));
     std::fs::create_dir_all(&scratch.0).map_err(|e| format!("prepare audio: {e}"))?;
+    // Takes stored as Opus are joined from decoded copies, gone with `copies`.
+    let copies = sources
+        .iter()
+        .map(|source| crate::kept_audio::wav_file_blocking(source))
+        .collect::<anyhow::Result<Vec<_>>>()
+        .map_err(|e| format!("read audio: {e}"))?;
+    let wavs: Vec<PathBuf> = copies.iter().map(|copy| copy.path().to_path_buf()).collect();
     let wav = scratch.0.join("audio.wav");
-    crate::wav::concat_pcm16_mono_16k(sources, &wav).map_err(|e| format!("join audio: {e}"))?;
+    crate::wav::concat_pcm16_mono_16k(&wavs, &wav).map_err(|e| format!("join audio: {e}"))?;
     let out = match format {
         AudioFormat::Wav => wav,
         AudioFormat::M4a => {
@@ -393,6 +399,27 @@ mod tests {
         write_note_audio(&sources, AudioFormat::Wav, &dest).unwrap();
         let saved = crate::wav::read_i16_mono_16k(&dest).await.unwrap();
         assert!(saved == [vec![1i16; 16_000], vec![3i16; 8_000]].concat());
+    }
+
+    #[tokio::test]
+    async fn a_take_stored_as_opus_is_listed_and_saved_like_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let recordings = recorded_note(dir.path()).await;
+        crate::kept_audio::compress(&recordings.join("first/playback.wav")).unwrap();
+        let take = |index, duration_ms| TakeAudio { index, duration_ms };
+        assert_eq!(
+            note_audio_info(&recordings),
+            vec![take(1, Some(1_000)), take(2, None), take(3, Some(500))]
+        );
+        assert_eq!(
+            note_audio_sources(&recordings),
+            vec![recordings.join("first/playback.opus"), recordings.join("third/playback.wav")]
+        );
+        let dest = dir.path().join("Weekly sync.wav");
+        write_note_audio(&note_audio_sources(&recordings), AudioFormat::Wav, &dest).unwrap();
+        let saved = crate::wav::read_i16_mono_16k(&dest).await.unwrap();
+        assert_eq!(saved.len(), 24_000, "every sample of both takes, in order");
+        assert_eq!(saved[16_000..], vec![3i16; 8_000][..], "the WAV take is copied through as it was");
     }
 
     #[test]
