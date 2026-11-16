@@ -477,6 +477,8 @@ where
             commands::diarize_delete,
             commands::recording_start,
             commands::recording_stop,
+            live_window::live_window_collapse,
+            live_window::live_window_expand,
             commands::import_audio,
             commands::recording_pause,
             commands::recording_resume,

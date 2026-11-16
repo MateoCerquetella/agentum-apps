@@ -37,8 +37,8 @@ applyCachedPalette();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      {/* The floating live transcript window is told its note at creation. */}
-      {window.__EARDROP_LIVE_NOTE__ !== undefined ? (
+      {/* The floating live transcript's card and pill are told their note at creation. */}
+      {window.__EARDROP_LIVE__ !== undefined ? (
         <LiveWindow />
       ) : (
         <BrowserRouter>

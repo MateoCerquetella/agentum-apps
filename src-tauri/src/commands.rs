@@ -7499,6 +7499,15 @@ async fn transcribe_chunk(
             text: updated_transcript,
         },
     );
+    let _ = app.emit(
+        "live_line",
+        crate::recording::LiveLinePayload {
+            note_id,
+            source,
+            start_ms,
+            text: trimmed,
+        },
+    );
     Ok(())
 }
 

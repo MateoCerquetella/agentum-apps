@@ -3,35 +3,73 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { mockTauri } from "../test/tauri";
-import { LiveWindow } from "./LiveWindow";
+import { addLine, LiveWindow, type LiveBoot } from "./LiveWindow";
+
+const card: LiveBoot = {
+  view: "card",
+  noteId: "note-1",
+  phase: "recording",
+  clock: { activeSince: null, activeAccumMs: 0 },
+};
+
+describe("addLine", () => {
+  it("joins lines from one side into a turn and starts a new one when the side changes", () => {
+    let turns = addLine([], { source: "mic", text: "Hello." });
+    turns = addLine(turns, { source: "mic", text: "Can you hear me?" });
+    turns = addLine(turns, { source: "sys", text: "Yes." });
+    expect(turns).toEqual([
+      { source: "mic", text: "Hello. Can you hear me?" },
+      { source: "sys", text: "Yes." },
+    ]);
+  });
+
+  it("keeps only the latest turns", () => {
+    let turns = addLine([], { source: "mic", text: "0" });
+    for (let i = 1; i < 50; i++) turns = addLine(turns, { source: i % 2 ? "sys" : "mic", text: String(i) });
+    expect(turns).toHaveLength(40);
+    expect(turns[39].text).toBe("49");
+  });
+});
 
 describe("LiveWindow", () => {
   afterEach(() => {
-    delete window.__EARDROP_LIVE_NOTE__;
+    delete window.__EARDROP_LIVE__;
   });
 
-  it("follows the recording's transcript and stops it", async () => {
-    window.__EARDROP_LIVE_NOTE__ = "note-1";
+  it("names each line by its side of the call, and stops and hides", async () => {
+    window.__EARDROP_LIVE__ = card;
     const stop = vi.fn(() => null);
-    mockTauri(
-      {
-        notes_get: () => ({ id: "note-1", transcript: "Hello everyone." }),
-        recording_stop: stop,
-      },
-      { events: true },
-    );
+    const collapse = vi.fn(() => null);
+    mockTauri({ recording_stop: stop, live_window_collapse: collapse }, { events: true });
     render(<LiveWindow />);
 
-    expect(await screen.findByText("Hello everyone.")).toBeInTheDocument();
-
     await act(async () => {
-      await emit("transcript_replaced", { noteId: "other", text: "Not this meeting." });
-      await emit("transcript_replaced", { noteId: "note-1", text: "Hello everyone. The budget lands in March." });
+      await emit("live_line", { noteId: "other", source: "mic", startMs: 0, text: "Not this meeting." });
+      await emit("live_line", { noteId: "note-1", source: "mic", startMs: 0, text: "Hello everyone." });
+      await emit("live_line", { noteId: "note-1", source: "sys", startMs: 2000, text: "Hi, the budget lands in March." });
     });
-    expect(await screen.findByText("Hello everyone. The budget lands in March.")).toBeInTheDocument();
+    expect(await screen.findByText("Hello everyone.")).toBeInTheDocument();
+    expect(screen.getByText("You")).toBeInTheDocument();
+    expect(screen.getByText("Hi, the budget lands in March.")).toBeInTheDocument();
+    expect(screen.getByText("Call")).toBeInTheDocument();
     expect(screen.queryByText("Not this meeting.")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByTitle("Stop recording"));
     expect(stop).toHaveBeenCalled();
+    await userEvent.click(screen.getByTitle("Hide into a small bar at the bottom"));
+    expect(collapse).toHaveBeenCalled();
+  });
+
+  it("opens as a pill on the take's phase and time, and brings the card back", async () => {
+    window.__EARDROP_LIVE__ = { ...card, view: "pill", phase: "paused", clock: { activeSince: null, activeAccumMs: 65_000 } };
+    const expand = vi.fn(() => null);
+    mockTauri({ live_window_expand: expand }, { events: true });
+    render(<LiveWindow />);
+
+    expect(screen.getByText("Paused")).toBeInTheDocument();
+    expect(screen.getByText("1:05")).toBeInTheDocument();
+    expect(screen.queryByTitle("Stop recording")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTitle("Show the live transcript"));
+    expect(expand).toHaveBeenCalled();
   });
 });

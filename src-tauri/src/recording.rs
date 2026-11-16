@@ -1061,6 +1061,19 @@ pub struct TranscriptPayload {
     pub text: String,
 }
 
+/// One line of the live transcript, for the floating window (`live_window.rs`).
+/// It names the line by the stream it came from, the mic as "You" and the call
+/// audio as "Call": telling apart the people on a call is left to the pass
+/// after stop, since a chunk often holds two of them.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveLinePayload {
+    pub note_id: String,
+    pub source: ChunkSource,
+    pub start_ms: u64,
+    pub text: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SummaryPayload {
