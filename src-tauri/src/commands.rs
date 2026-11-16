@@ -554,7 +554,7 @@ async fn rediarize_apply_to_chunks(
                 None => Err("mic chunks present but no saved mic.wav".to_string()),
                 Some(wav) => {
                     diarize_steps.begin();
-                    match diarize_and_maybe_clean(&app, &note_id, &wav, expected_speakers, &mut engine, thresholds)
+                    match diarize_and_maybe_clean(&app, &note_id, &wav, expected_speakers, &mut engine, thresholds, ChunkSource::Mic)
                         .await
                     {
                         Err(e) => Err(format!("mic diarize failed: {e}")),
@@ -602,7 +602,7 @@ async fn rediarize_apply_to_chunks(
                 None => Err("sys chunks present but no saved sys.wav".to_string()),
                 Some(wav) => {
                     diarize_steps.begin();
-                    match diarize_and_maybe_clean(&app, &note_id, &wav, expected_speakers, &mut engine, thresholds)
+                    match diarize_and_maybe_clean(&app, &note_id, &wav, expected_speakers, &mut engine, thresholds, ChunkSource::Sys)
                         .await
                     {
                         Err(e) => Err(format!("sys diarize failed: {e}")),
@@ -661,7 +661,7 @@ async fn rediarize_apply_to_chunks(
             let sys_speaker_hint = hybrid_sys_hint(expected_speakers, &chunks);
             let sys_segments = if let Some(p) = sys_wav.as_ref() {
                 diarize_steps.begin();
-                diarize_and_maybe_clean(&app, &note_id, p, sys_speaker_hint, &mut engine, thresholds)
+                diarize_and_maybe_clean(&app, &note_id, p, sys_speaker_hint, &mut engine, thresholds, ChunkSource::Sys)
                     .await
                     .unwrap_or_else(|e| {
                         eprintln!("rediarize: sys diarize failed ({e}), sys falls back to one label");
@@ -677,7 +677,7 @@ async fn rediarize_apply_to_chunks(
             );
             let mic_segments = if let Some(p) = mic_wav.as_ref() {
                 diarize_steps.begin();
-                diarize_and_maybe_clean(&app, &note_id, echo.mic_input(p), mic_speaker_hint, &mut engine, thresholds)
+                diarize_and_maybe_clean(&app, &note_id, echo.mic_input(p), mic_speaker_hint, &mut engine, thresholds, ChunkSource::Mic)
                     .await
                     .unwrap_or_else(|e| {
                         eprintln!("rediarize: mic diarize failed ({e}), mic falls back to You");
@@ -1653,6 +1653,11 @@ pub fn note_timeline_rename(
             eprintln!("timeline rename: write {}: {e}", path.display());
         }
     }
+    // Calling a voice by a person's name teaches Eardrop that voice, from
+    // this note's kept audio, so later calls name it too (voices.rs).
+    if crate::voices::learnable(&new_label) {
+        tauri::async_runtime::spawn(crate::voices::learn(app.clone(), note_id.clone(), new_label.clone()));
+    }
     Ok(())
 }
 
@@ -1723,8 +1728,11 @@ async fn diarize_and_maybe_clean(
     num_speakers: Option<i64>,
     engine: &mut diarize::Engine,
     thresholds: diarize::Thresholds,
+    // Which stream this is: a voice is only matched against voices the user
+    // named on the same side of the call (voices.rs).
+    source: ChunkSource,
 ) -> anyhow::Result<Vec<diarize::Segment>> {
-    let raw = match diarize::diarize_file(app, audio_path, num_speakers, *engine, thresholds).await {
+    let (raw, voiceprints) = match diarize::diarize_file(app, audio_path, num_speakers, *engine, thresholds).await {
         Ok(raw) => raw,
         Err(e) => {
             let failed = *engine;
@@ -1758,6 +1766,8 @@ async fn diarize_and_maybe_clean(
             }
         }
     };
+    // People the user has named in other notes keep their names (voices.rs).
+    let raw = crate::voices::name_known_voices(app, raw, &voiceprints, source);
     if !should_clean_diarize_segments(app) {
         return Ok(raw);
     }
@@ -1957,7 +1967,7 @@ async fn timed_diarize(
     source: ChunkSource,
 ) -> anyhow::Result<Vec<diarize::Segment>> {
     let t = std::time::Instant::now();
-    let out = diarize_and_maybe_clean(app, note_id, wav, num_speakers, engine, thresholds).await;
+    let out = diarize_and_maybe_clean(app, note_id, wav, num_speakers, engine, thresholds, source).await;
     record_timing(clock, |x| {
         let ms = ms_since(t);
         match source {
@@ -4949,7 +4959,8 @@ fn build_display_map(
 ) -> std::collections::HashMap<String, u32> {
     let mut map: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
     let record = |sid: &str, map: &mut std::collections::HashMap<String, u32>| {
-        if !map.contains_key(sid) {
+        // A remembered person keeps their name and takes no number.
+        if crate::voices::named(sid).is_none() && !map.contains_key(sid) {
             let n = (map.len() as u32) + 1;
             map.insert(sid.to_string(), n);
         }
@@ -5095,7 +5106,7 @@ fn build_hybrid_labels(
             continue;
         }
         let mut record = |sid: &str, next: &mut u32| {
-            if !map.contains_key(sid) {
+            if crate::voices::named(sid).is_none() && !map.contains_key(sid) {
                 map.insert(sid.to_string(), *next);
                 *next += 1;
             }
@@ -5116,7 +5127,16 @@ fn build_hybrid_labels(
         }
     }
 
-    finalise_stream_labels(mic_nums, sys_nums, true, next)
+    finalise_stream_labels(mic_nums, sys_nums, named_labels(mic_segments), named_labels(sys_segments), true, next)
+}
+
+/// The people a stream's segments were named after (voices.rs), each speaker
+/// id with its label.
+fn named_labels(segments: &[diarize::Segment]) -> std::collections::HashMap<String, String> {
+    segments
+        .iter()
+        .filter_map(|s| crate::voices::named(&s.speaker_id).map(|name| (s.speaker_id.clone(), name.to_string())))
+        .collect()
 }
 
 /// Shared final step for the per-take hybrid pass and the cross-session unify
@@ -5131,10 +5151,14 @@ fn build_hybrid_labels(
 fn finalise_stream_labels(
     mic_nums: std::collections::HashMap<String, u32>,
     sys_nums: std::collections::HashMap<String, u32>,
+    // Voices named after people the user taught Eardrop (voices.rs): they keep
+    // the name and were given no number.
+    mic_named: std::collections::HashMap<String, String>,
+    sys_named: std::collections::HashMap<String, String>,
     allow_you: bool,
     next: u32,
 ) -> HybridLabels {
-    if allow_you && mic_nums.len() == 1 {
+    if allow_you && mic_nums.len() == 1 && mic_named.is_empty() {
         let mic_id = mic_nums.into_keys().next().expect("len checked == 1");
         let mut sys_ranked: Vec<(String, u32)> = sys_nums.into_iter().collect();
         sys_ranked.sort_by_key(|(_, n)| *n);
@@ -5144,6 +5168,8 @@ fn finalise_stream_labels(
             .map(|(i, (sid, _))| (sid, format!("Speaker {}", i + 1)))
             .collect();
         let next_free = sys.len() as u32 + 1;
+        let mut sys = sys;
+        sys.extend(sys_named);
         return HybridLabels {
             mic: std::iter::once((mic_id, "You".to_string())).collect(),
             sys,
@@ -5156,11 +5182,11 @@ fn finalise_stream_labels(
             .map(|(sid, n)| (sid, format!("Speaker {n}")))
             .collect()
     };
-    HybridLabels {
-        mic: to_labels(mic_nums),
-        sys: to_labels(sys_nums),
-        next_free: next,
-    }
+    let mut mic: std::collections::HashMap<String, String> = to_labels(mic_nums);
+    mic.extend(mic_named);
+    let mut sys: std::collections::HashMap<String, String> = to_labels(sys_nums);
+    sys.extend(sys_named);
+    HybridLabels { mic, sys, next_free: next }
 }
 
 /// Stitch the prior transcript snapshot to a freshly diarized session.
@@ -5327,10 +5353,11 @@ fn split_by_segments(
     segments: &[diarize::Segment],
     display_map: &std::collections::HashMap<String, u32>,
 ) -> Vec<LabelledPiece> {
-    let labels: std::collections::HashMap<String, String> = display_map
+    let mut labels: std::collections::HashMap<String, String> = display_map
         .iter()
         .map(|(sid, n)| (sid.clone(), format!("Speaker {n}")))
         .collect();
+    labels.extend(named_labels(segments));
     split_by_labels(c, segments, &labels)
 }
 
@@ -5896,7 +5923,7 @@ fn build_unified_display_map(
             }
             if chunk.words.is_empty() {
                 if let Some(sid) = assign_speaker(chunk.start_ms.saturating_add(offset), segments) {
-                    if !map.contains_key(sid) {
+                    if crate::voices::named(sid).is_none() && !map.contains_key(sid) {
                         map.insert(sid.to_string(), next);
                         next += 1;
                     }
@@ -5911,7 +5938,7 @@ fn build_unified_display_map(
                     .saturating_add(mid)
                     .saturating_add(offset);
                 if let Some(sid) = assign_speaker(abs, segments) {
-                    if !map.contains_key(sid) {
+                    if crate::voices::named(sid).is_none() && !map.contains_key(sid) {
                         map.insert(sid.to_string(), next);
                         next += 1;
                     }
@@ -6020,8 +6047,14 @@ fn unify_relabel(
         .collect();
     let allow_you = !mic_sessions.is_empty()
         && mic_sessions.iter().all(|s| s.mode == SessionMode::Hybrid);
-    let HybridLabels { mic: mic_map, sys: sys_map, .. } =
-        finalise_stream_labels(mic_nums, sys_nums, allow_you, next);
+    let HybridLabels { mic: mic_map, sys: sys_map, .. } = finalise_stream_labels(
+        mic_nums,
+        sys_nums,
+        named_labels(mic_segments),
+        named_labels(sys_segments),
+        allow_you,
+        next,
+    );
 
     let mut values_per_session: Vec<Vec<serde_json::Value>> = Vec::new();
     for sess in sessions {
@@ -6281,7 +6314,7 @@ async fn unify_apply(
         None
     };
     let mic_segments = match &mic_offsets {
-        Some(_) => diarize_and_maybe_clean(app, note_id, &mic_concat, mic_hint, &mut engine, thresholds).await?,
+        Some(_) => diarize_and_maybe_clean(app, note_id, &mic_concat, mic_hint, &mut engine, thresholds, ChunkSource::Mic).await?,
         None => Vec::new(),
     };
     if mic_offsets.is_some() && mic_segments.is_empty() {
@@ -6307,7 +6340,7 @@ async fn unify_apply(
     };
     let sys_segments = match &sys_offsets {
         Some(_) => {
-            diarize_and_maybe_clean(app, note_id, &sys_concat, sys_hint, &mut engine, thresholds).await?
+            diarize_and_maybe_clean(app, note_id, &sys_concat, sys_hint, &mut engine, thresholds, ChunkSource::Sys).await?
         }
         None => Vec::new(),
     };
@@ -9265,6 +9298,50 @@ mod diarize_tests {
         assert_eq!(before, all.len(), "every speaker got a unique label: {all:?}");
         assert_eq!(all.len(), 4);
         assert_eq!(labels.next_free, 5);
+    }
+
+    // The voice memory (voices.rs) marks a remembered person's segments
+    // `voice:<name>`: they keep the name, take no number, and the others count
+    // from one as before.
+    #[test]
+    fn a_remembered_voice_keeps_its_name_and_the_rest_count_from_one() {
+        let chunks = vec![
+            mic(0, "Hi all."),
+            sys(5_000, "Hello, Ana here."),
+            sys(10_000, "And I'm new."),
+            mic(15_000, "Welcome."),
+        ];
+        let mic_segs = vec![seg(0, 20_000, "Speaker 1")];
+        let sys_segs = vec![seg(5_000, 9_000, "voice:Ana"), seg(10_000, 14_000, "Speaker 2")];
+        let splitter = hybrid_splitter(&chunks, mic_segs, sys_segs);
+        assert_eq!(
+            build_labelled_transcript(&chunks, &splitter),
+            "You: Hi all.\nAna: Hello, Ana here.\nSpeaker 1: And I'm new.\nYou: Welcome."
+        );
+    }
+
+    #[test]
+    fn a_lone_mic_voice_the_user_named_keeps_the_name_instead_of_you() {
+        let chunks = vec![mic(0, "Morning."), sys(5_000, "Hey.")];
+        let splitter = hybrid_splitter(
+            &chunks,
+            vec![seg(0, 4_000, "voice:Mateo")],
+            vec![seg(5_000, 9_000, "Speaker 1")],
+        );
+        assert_eq!(build_labelled_transcript(&chunks, &splitter), "Mateo: Morning.\nSpeaker 1: Hey.");
+    }
+
+    #[test]
+    fn a_single_stream_numbers_around_a_remembered_voice() {
+        let chunks = vec![mic(0, "One."), mic(5_000, "Two."), mic(10_000, "Three.")];
+        let segs = vec![seg(0, 4_000, "S1"), seg(5_000, 9_000, "voice:Ana"), seg(10_000, 14_000, "S2")];
+        let display_map = build_display_map(&chunks, &segs, ChunkSource::Mic);
+        let lines: Vec<String> = chunks
+            .iter()
+            .flat_map(|c| split_by_segments(c, &segs, &display_map))
+            .map(|p| format!("{}: {}", p.label.unwrap_or_default(), p.text))
+            .collect();
+        assert_eq!(lines, ["Speaker 1: One.", "Ana: Two.", "Speaker 2: Three."]);
     }
 
     #[test]

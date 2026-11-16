@@ -15,6 +15,7 @@ mod recording;
 mod menubar;
 mod meeting;
 mod live_window;
+mod voices;
 mod deep_link;
 #[cfg(target_os = "macos")]
 mod notifications;
@@ -253,6 +254,8 @@ where
                 let selected = commands::selected_diarize_engine(&state);
                 diarize::prepare_nemotron_at_launch(app.handle(), selected);
             }
+            // People named in notes from before the voice memory, learned once.
+            tauri::async_runtime::spawn(voices::backfill(app.handle().clone()));
             // One-shot migration of the legacy single-custom-prompt setting
             // into the summary_prompts table. Same flag-guarded shape as the
             // migration above.
@@ -479,6 +482,8 @@ where
             commands::recording_stop,
             live_window::live_window_collapse,
             live_window::live_window_expand,
+            voices::voices_list,
+            voices::voices_forget,
             commands::import_audio,
             commands::recording_pause,
             commands::recording_resume,

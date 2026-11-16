@@ -6,6 +6,7 @@ import { PerLanguageOverrides } from "../components/PerLanguageOverrides";
 import { ProviderConfigForm } from "../components/ProviderConfigForm";
 import { Row, Section } from "../components/Section";
 import { RenameYouRow } from "../components/RenameYouRow";
+import { KnownVoices } from "../components/KnownVoices";
 import { Select } from "../../../components/ui/Select";
 import { ProviderKeyCard, type KeyProvider } from "../../../components/provider/ProviderKeyCard";
 import { CustomEndpointCard } from "../../../components/provider/CustomEndpoint";
@@ -295,6 +296,7 @@ export function TranscriptionTab({
             used (#116 part 2). In Transcription rather than Chat because the row
             is about what transcripts say. */}
         <RenameYouRow />
+        <KnownVoices />
       </Section>
 
       <Section title="Vocabulary">

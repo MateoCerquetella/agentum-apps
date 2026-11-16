@@ -618,6 +618,8 @@ export const ipc = {
   exportNoteAudio: (noteId: string, spec: { path: string; format: AudioFormat }) =>
     invoke<void>("export_note_audio", { noteId, spec }),
   rediarizeNote: (noteId: string) => invoke<void>("rediarize_note", { noteId }),
+  voicesList: () => invoke<KnownVoice[]>("voices_list"),
+  voicesForget: (name: string) => invoke<void>("voices_forget", { name }),
 
   summaryPromptsList: () => invoke<SummaryPrompt[]>("summary_prompts_list"),
   summaryPromptsCreate: (name: string, content: string) =>
@@ -1079,6 +1081,11 @@ export type RecordingLockStatus = { holderId: string; holderName: string };
 
 export function onTranscript(cb: (e: TranscriptEvent) => void): Promise<UnlistenFn> {
   return listen<TranscriptEvent>("transcript_appended", (e) => cb(e.payload));
+}
+/** A person in the voice memory (src-tauri/src/voices.rs). */
+export type KnownVoice = { name: string; seconds: number; updatedAt: number };
+export function onVoiceLearned(cb: (e: { name: string; seconds: number }) => void): Promise<UnlistenFn> {
+  return listen<{ name: string; seconds: number }>("voice_learned", (e) => cb(e.payload));
 }
 export function onTranscriptReplaced(cb: (e: TranscriptEvent) => void): Promise<UnlistenFn> {
   return listen<TranscriptEvent>("transcript_replaced", (e) => cb(e.payload));

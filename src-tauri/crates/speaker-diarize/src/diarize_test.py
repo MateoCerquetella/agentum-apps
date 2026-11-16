@@ -27,3 +27,15 @@ assert labels[:20] == [0, 1] * 10, labels
 assert labels[20] in (0, 1), "a cough is not a third person"
 assert len(set(label_turns(turns, embeddings, 0.5, 3))) == 3, "a set speaker count wins"
 print("diarize grouping ok")
+
+# A voice's fingerprint is its turns' talk-weighted mean, without the short ones.
+from diarize import fingerprint, voiceprints  # noqa: E402
+
+print_axis = np.eye(16)[0]
+fp = fingerprint([(0.0, 3.0), (5.0, 5.4)], np.vstack([np.eye(16)[0], np.eye(16)[1]]))
+assert np.allclose(fp["embedding"], print_axis), "a 0.4 s turn doesn't pull the fingerprint"
+assert fp["seconds"] == 3.4
+prints = voiceprints(turns, embeddings, labels)
+assert set(prints) == {"0", "1"}
+assert np.dot(prints["0"]["embedding"], np.eye(16)[0]) > 0.95 and np.dot(prints["1"]["embedding"], np.eye(16)[1]) > 0.95
+print("diarize fingerprints ok")

@@ -19,6 +19,18 @@ pub struct Segment {
     pub speaker_id: String,
 }
 
+/// One voice's fingerprint from the Linux sidecar: the talk-weighted mean of
+/// its turns' WeSpeaker embeddings, unit length, and the speech behind it.
+/// The voice memory (voices.rs) matches and learns these.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Voiceprint {
+    pub embedding: Vec<f32>,
+    pub seconds: f64,
+}
+
+/// Fingerprints by speaker_id. Empty where the sidecar gives none (macOS).
+pub type Voiceprints = std::collections::HashMap<String, Voiceprint>;
+
 /// Maximum gap (ms) between two same-speaker segments to merge them into one
 /// turn. An end-to-end engine slices a single turn at its own frame boundaries,
 /// 100–200 ms apart.
@@ -392,7 +404,7 @@ pub async fn diarize_file(
     num_speakers: Option<i64>,
     engine: Engine,
     thresholds: Thresholds,
-) -> Result<Vec<Segment>> {
+) -> Result<(Vec<Segment>, Voiceprints)> {
     let sidecar = sidecar_path(app)?;
     let path_str = audio_path
         .to_str()
@@ -409,6 +421,12 @@ pub async fn diarize_file(
             cmd.arg("--threshold").arg(format!("{t}"));
         }
     }
+    // Only the Linux sidecar writes fingerprints; the Swift one would refuse the flag.
+    let voices_path = cfg!(target_os = "linux")
+        .then(|| std::env::temp_dir().join(format!("eardrop-voices-{}.json", uuid::Uuid::new_v4())));
+    if let Some(path) = &voices_path {
+        cmd.arg("--voices-out").arg(path);
+    }
     let output = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -416,6 +434,7 @@ pub async fn diarize_file(
         .await
         .map_err(|e| anyhow!("spawn speaker-diarize: {e}"))?;
 
+    let voices = voices_path.as_deref().map(read_voiceprints).unwrap_or_default();
     if !output.status.success() {
         let clean = sidecar_error(&String::from_utf8_lossy(&output.stderr), output.status);
         return Err(anyhow!("{clean}"));
@@ -435,7 +454,51 @@ pub async fn diarize_file(
             .collect::<Vec<_>>()
             .join(" ")
     );
-    Ok(segments)
+    Ok((segments, voices))
+}
+
+/// The fingerprints the sidecar wrote, and the file gone. Empty when it wrote
+/// none or they don't parse: naming voices is a bonus, never a failure.
+fn read_voiceprints(path: &Path) -> Voiceprints {
+    let read = std::fs::read_to_string(path);
+    let _ = std::fs::remove_file(path);
+    match read.map(|raw| serde_json::from_str::<Voiceprints>(&raw)) {
+        Ok(Ok(voices)) => voices,
+        Ok(Err(e)) => {
+            eprintln!("diarize: unreadable voice fingerprints: {e}");
+            Voiceprints::new()
+        }
+        Err(_) => Voiceprints::new(),
+    }
+}
+
+/// One fingerprint for these stretches of a kept recording (ms), from the
+/// Linux sidecar's `embed`. `None` when none is long enough to hear.
+pub async fn embed_spans(app: &AppHandle, wav: &Path, spans_ms: &[(u64, u64)]) -> Result<Option<Voiceprint>> {
+    let sidecar = sidecar_path(app)?;
+    let spans: Vec<[f64; 2]> = spans_ms
+        .iter()
+        .map(|(start, end)| [*start as f64 / 1000.0, *end as f64 / 1000.0])
+        .collect();
+    let spans_path = std::env::temp_dir().join(format!("eardrop-spans-{}.json", uuid::Uuid::new_v4()));
+    std::fs::write(&spans_path, serde_json::to_string(&spans)?)?;
+    let output = Command::new(&sidecar)
+        .arg("embed")
+        .arg(wav)
+        .arg("--spans")
+        .arg(&spans_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await;
+    let _ = std::fs::remove_file(&spans_path);
+    let output = output.map_err(|e| anyhow!("spawn speaker-diarize embed: {e}"))?;
+    if !output.status.success() {
+        return Err(anyhow!("{}", sidecar_error(&String::from_utf8_lossy(&output.stderr), output.status)));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("null");
+    Ok(serde_json::from_str::<Option<Voiceprint>>(line)?)
 }
 
 /// The sidecar's own error line out of its stderr, which FluidAudio fills with

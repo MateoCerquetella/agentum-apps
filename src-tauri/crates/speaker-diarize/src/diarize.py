@@ -2,7 +2,10 @@
 """Speaker diarization for Eardrop on Linux, using sherpa-onnx.
 
 The Rust sidecar invokes this with a 16 kHz mono WAV and prints one JSON array
-of {start, end, speaker} turns on stdout.
+of {start, end, speaker} turns on stdout. With --voices-out it also writes each
+voice's fingerprint, which Eardrop matches against the people the user has
+named. --embed instead fingerprints chosen stretches of a recording: the turns
+the user just named, for the voice memory.
 
 sherpa-onnx finds the turns. Its own clustering is complete linkage, which keeps
 a voice apart whenever one of its turns sounds a little off, so an hour-long
@@ -113,6 +116,36 @@ def label_turns(turns, embeddings, threshold: float, speakers: int) -> list[int]
     return [order[label[k]] for k in range(len(turns))]
 
 
+def fingerprint(turns, embeddings: np.ndarray) -> dict:
+    """One voice's fingerprint: the talk-weighted mean of its turns'
+    embeddings, from the turns long enough to vote when it has any, so a
+    stray cough doesn't pull it."""
+    length = np.array([end - start for start, end in turns])
+    voting = length >= MIN_VOTING_SECONDS
+    if not voting.any():
+        voting[:] = True
+    mean = (embeddings[voting] * length[voting, None]).sum(axis=0)
+    mean /= np.linalg.norm(mean) or 1.0
+    return {"embedding": [round(float(x), 6) for x in mean], "seconds": round(float(length.sum()), 2)}
+
+
+def voiceprints(turns, embeddings: np.ndarray, labels: list[int]) -> dict[str, dict]:
+    """Each voice's fingerprint, keyed by its label."""
+    out = {}
+    for voice in sorted(set(labels)):
+        members = [k for k, label in enumerate(labels) if label == voice]
+        out[str(voice)] = fingerprint([turns[k] for k in members], embeddings[members])
+    return out
+
+
+def read_wav(path: str) -> np.ndarray:
+    with wave.open(path, "rb") as wav:
+        if wav.getframerate() != RATE or wav.getnchannels() != 1 or wav.getsampwidth() != 2:
+            raise ValueError("expected 16 kHz mono 16-bit WAV")
+        audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
+    return audio.astype(np.float32) / 32768.0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--wav", required=True)
@@ -120,16 +153,26 @@ def main() -> int:
     parser.add_argument("--num-speakers", type=int, default=-1)
     # Eardrop's community1 threshold: higher keeps more voices apart.
     parser.add_argument("--threshold", type=float, default=0.5)
+    parser.add_argument("--voices-out")
+    # Fingerprint these stretches ([[start_s, end_s], ...] in a JSON file) instead of diarizing.
+    parser.add_argument("--embed-spans")
     args = parser.parse_args()
+    audio = read_wav(args.wav)
 
-    with wave.open(args.wav, "rb") as wav:
-        if wav.getframerate() != RATE or wav.getnchannels() != 1 or wav.getsampwidth() != 2:
-            raise ValueError("expected 16 kHz mono 16-bit WAV")
-        audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
-        audio = audio.astype(np.float32) / 32768.0
+    if args.embed_spans:
+        with open(args.embed_spans) as f:
+            spans = [(float(a), float(b)) for a, b in json.load(f)]
+        end = len(audio) / RATE
+        spans = [(max(0.0, a), min(b, end)) for a, b in spans if min(b, end) - max(0.0, a) >= 0.3]
+        print(json.dumps(fingerprint(spans, embed(audio, spans, args.base)) if spans else None))
+        return 0
 
     turns = find_turns(audio, args.base)
-    labels = label_turns(turns, embed(audio, turns, args.base), args.threshold, args.num_speakers) if turns else []
+    embeddings = embed(audio, turns, args.base) if turns else np.zeros((0, 0))
+    labels = label_turns(turns, embeddings, args.threshold, args.num_speakers) if turns else []
+    if args.voices_out:
+        with open(args.voices_out, "w") as f:
+            json.dump(voiceprints(turns, embeddings, labels), f)
     print(json.dumps([
         {"start": round(start, 3), "end": round(end, 3), "speaker": speaker}
         for (start, end), speaker in zip(turns, labels)

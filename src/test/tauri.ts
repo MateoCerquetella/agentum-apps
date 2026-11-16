@@ -40,6 +40,7 @@ export function mockTauri(
       case "note_sessions":
       case "notes_with_recordings":
       case "note_timeline":
+      case "voices_list":
       case "speaker_label_stats":
       case "cloud_speaker_roster":
         return [];

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { ipc, onRecordingDiagnostic, onRecordingError, onRecordingStatus, onSummary, onSummaryStatus, onTitleStatus, onTranscribeStatus, onDiarizeStatus, onTranscript, onTranscriptReplaced, onNotesChanged, onSyncStatus, onSyncConflict, onLocalWhisperProgress, onLocalWhisperDownloadError, type Client, type Folder, type Note, type RecordingDiagnostic, type RecordingStatus, type Step } from "./ipc";
+import { ipc, onRecordingDiagnostic, onRecordingError, onRecordingStatus, onSummary, onSummaryStatus, onTitleStatus, onTranscribeStatus, onDiarizeStatus, onTranscript, onTranscriptReplaced, onVoiceLearned, onNotesChanged, onSyncStatus, onSyncConflict, onLocalWhisperProgress, onLocalWhisperDownloadError, type Client, type Folder, type Note, type RecordingDiagnostic, type RecordingStatus, type Step } from "./ipc";
 import { useCloudStore } from "./cloud";
 
 type NotesState = {
@@ -377,6 +377,9 @@ export function bindBackendListeners() {
   });
   onTranscript(({ noteId, text }) => useNotesStore.getState().appendTranscript(noteId, text));
   onTranscriptReplaced(({ noteId, text }) => useNotesStore.getState().replaceTranscript(noteId, text));
+  onVoiceLearned(({ name }) =>
+    useRecordingStore.getState().pushFlash(`Eardrop will recognise ${name}'s voice in your next calls.`),
+  );
   onSummary(({ noteId, summary }) => useNotesStore.getState().setSummary(noteId, summary));
   onRecordingStatus((s) => {
     // Update the audio-warning bookkeeping BEFORE setStatus — syncAudioWatch

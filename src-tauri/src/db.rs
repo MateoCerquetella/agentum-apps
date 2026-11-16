@@ -256,6 +256,18 @@ pub fn open(path: &Path) -> Result<Connection> {
             created_at  INTEGER NOT NULL,
             PRIMARY KEY (text_hash, model)
         );
+        -- The voice memory (voices.rs): the fingerprint of each person the user
+        -- has named in a note (f32 little-endian), per channel they were heard
+        -- on ('mic' or 'sys': a call's codec changes a voice), and how much
+        -- speech it was learned from. Local only, never synced.
+        CREATE TABLE IF NOT EXISTS voices (
+            name        TEXT NOT NULL,
+            channel     TEXT NOT NULL,
+            embedding   BLOB NOT NULL,
+            seconds     REAL NOT NULL,
+            updated_at  INTEGER NOT NULL,
+            PRIMARY KEY (name, channel)
+        );
         "#,
     )?;
     // #48: add text_hash to note_chunks created by the #47 schema.
@@ -437,6 +449,50 @@ pub fn open(path: &Path) -> Result<Connection> {
         [],
     )?;
     Ok(conn)
+}
+
+/// One person in the voice memory (voices.rs).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Voice {
+    pub name: String,
+    /// `mic` or `sys`: the side of the call the voice was learned on.
+    pub channel: String,
+    pub embedding: Vec<f32>,
+    pub seconds: f64,
+    pub updated_at: i64,
+}
+
+pub fn voices_all(conn: &Connection) -> Result<Vec<Voice>> {
+    let mut stmt = conn.prepare(
+        "SELECT name, channel, embedding, seconds, updated_at FROM voices ORDER BY name COLLATE NOCASE, channel",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        let blob: Vec<u8> = r.get(2)?;
+        Ok(Voice {
+            name: r.get(0)?,
+            channel: r.get(1)?,
+            embedding: blob.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
+            seconds: r.get(3)?,
+            updated_at: r.get(4)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn voice_put(conn: &Connection, name: &str, channel: &str, embedding: &[f32], seconds: f64) -> Result<()> {
+    let blob: Vec<u8> = embedding.iter().flat_map(|x| x.to_le_bytes()).collect();
+    conn.execute(
+        "INSERT INTO voices (name, channel, embedding, seconds, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(name, channel) DO UPDATE SET embedding = excluded.embedding, seconds = excluded.seconds, updated_at = excluded.updated_at",
+        params![name, channel, blob, seconds, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Forgets a person on every channel.
+pub fn voice_delete(conn: &Connection, name: &str) -> Result<()> {
+    conn.execute("DELETE FROM voices WHERE name = ?1", params![name])?;
+    Ok(())
 }
 
 pub fn now_ms() -> i64 {
@@ -5575,5 +5631,26 @@ mod tests {
 
         let listed = list_notes_filtered(&conn, NoteFilter::default(), "", 10).unwrap();
         assert_eq!(listed[0].summary, "Launch slipped two weeks.");
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    #[test]
+    fn the_voice_memory_keeps_one_fingerprint_per_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = open(&dir.path().join("voices.sqlite")).unwrap();
+        voice_put(&conn, "bo", "sys", &[1.0, 0.0], 3.0).unwrap();
+        voice_put(&conn, "Ana", "sys", &[0.6, 0.8], 12.5).unwrap();
+        voice_put(&conn, "Ana", "sys", &[0.8, 0.6], 20.0).unwrap();
+        voice_put(&conn, "Ana", "mic", &[1.0, 0.0], 5.0).unwrap();
+        let all = voices_all(&conn).unwrap();
+        let keys: Vec<(&str, &str)> = all.iter().map(|v| (v.name.as_str(), v.channel.as_str())).collect();
+        assert_eq!(keys, [("Ana", "mic"), ("Ana", "sys"), ("bo", "sys")]);
+        assert_eq!((all[1].embedding.clone(), all[1].seconds), (vec![0.8, 0.6], 20.0));
+        voice_delete(&conn, "Ana").unwrap();
+        assert_eq!(voices_all(&conn).unwrap().len(), 1, "forgetting a person forgets every channel");
     }
 }

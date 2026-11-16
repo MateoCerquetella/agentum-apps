@@ -2,7 +2,9 @@
 //!
 //! Same CLI and JSON contract as the macOS Swift sidecar: one WAV in, one
 //! array of {start_ms, end_ms, speaker_id} on stdout, plus status / download /
-//! delete. The ONNX inference itself is sherpa-onnx through a private Python
+//! delete. Linux only so far: `--voices-out <file>` also writes each voice's
+//! fingerprint keyed by its speaker_id, and `embed <wav> --spans <file>`
+//! fingerprints chosen stretches of a recording, for the voice memory. The ONNX inference itself is sherpa-onnx through a private Python
 //! environment, because the crate's C++ build is far heavier than this phase
 //! needs.
 
@@ -163,6 +165,10 @@ fn diarize(wav: &Path, base: &Path, args: &[String]) -> Result<(), String> {
     if let Some(t) = flag(args, "--threshold") {
         cmd.arg("--threshold").arg(t);
     }
+    let voices_out = flag(args, "--voices-out");
+    if let Some(path) = voices_out {
+        cmd.arg("--voices-out").arg(path);
+    }
     let output = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -198,7 +204,52 @@ fn diarize(wav: &Path, base: &Path, args: &[String]) -> Result<(), String> {
             })
         })
         .collect();
+    if let Some(path) = voices_out {
+        rekey_voices(Path::new(path), &names)?;
+    }
     println!("{}", serde_json::Value::Array(segments));
+    Ok(())
+}
+
+/// The script keys each fingerprint by its own speaker number; the app knows
+/// voices by the speaker_id the segments carry.
+fn rekey_voices(path: &Path, names: &std::collections::HashMap<u32, String>) -> Result<(), String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("read voices: {e}"))?;
+    let by_number: std::collections::HashMap<String, serde_json::Value> =
+        serde_json::from_str(&raw).map_err(|e| format!("parse voices: {e}"))?;
+    let by_id: serde_json::Map<String, serde_json::Value> = by_number
+        .into_iter()
+        .filter_map(|(n, voice)| Some((names.get(&n.parse::<u32>().ok()?)?.clone(), voice)))
+        .collect();
+    std::fs::write(path, serde_json::Value::Object(by_id).to_string()).map_err(|e| format!("write voices: {e}"))
+}
+
+/// `embed <wav> --spans <file>`: one fingerprint for the stretches listed in
+/// the file ([[start_s, end_s], ...]), printed as {embedding, seconds}, or
+/// null when none is long enough to hear.
+fn embed(wav: &Path, base: &Path, args: &[String]) -> Result<(), String> {
+    if !models_ready(base) {
+        return Err("diarization model is not downloaded".into());
+    }
+    let spans = flag(args, "--spans").ok_or("embed needs --spans <file>")?;
+    let script = write_script(base)?;
+    let output = Command::new(python(base))
+        .arg(script)
+        .arg("--wav")
+        .arg(wav)
+        .arg("--base")
+        .arg(base)
+        .arg("--embed-spans")
+        .arg(spans)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("spawn embed: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(stderr.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("embed failed").to_string());
+    }
+    print!("{}", String::from_utf8_lossy(&output.stdout));
     Ok(())
 }
 
@@ -212,7 +263,7 @@ struct Turn {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let Some(command) = args.get(1).map(String::as_str) else {
-        eprintln!("usage: speaker-diarize (<wav>|status|download|delete) [--engine community1|nemotron3] [--num-speakers N] [--threshold T]");
+        eprintln!("usage: speaker-diarize (<wav>|status|download|delete|embed <wav> --spans <file>) [--engine community1|nemotron3] [--num-speakers N] [--threshold T] [--voices-out <file>]");
         std::process::exit(2);
     };
     let base = base_dir();
@@ -223,6 +274,10 @@ fn main() {
         }
         "download" => download(&base),
         "delete" => std::fs::remove_dir_all(&base).map_err(|e| format!("delete: {e}")),
+        "embed" => match args.get(2) {
+            Some(wav) => embed(Path::new(wav), &base, &args),
+            None => Err("embed needs a WAV".into()),
+        },
         path => diarize(Path::new(path), &base, &args),
     };
     if let Err(message) = result {
