@@ -4,7 +4,7 @@
 //! `full_recording`, `heartbeat`, `paused`, `resumed`, `error`, `stopped` on
 //! stdout, plus `status` / `request-microphone` / `request-screen` one-shots.
 //! Two sources are captured with `parec`: the default input (mic) and the
-//! default sink's monitor (sys).
+//! default sink's monitor (sys). `--import <file>` replays a recording instead.
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -471,6 +471,130 @@ impl Capture {
     }
 }
 
+/// What an import feeds the writers at a time: 20 ms, the reads `parec`
+/// delivers, so an imported file's pauses are found as a live capture's are.
+const IMPORT_BLOCK: usize = RATE as usize / 50;
+
+/// `--import <file> --out <dir>`: replays a recording through the mic stream's
+/// writers, emitting the same `chunk` and `full_recording` events a capture
+/// does. The app uses it to transcribe a kept take again and to import a file.
+struct Import {
+    chunk: ChunkWriter,
+    full: FullWriter,
+    pending: Vec<i16>,
+}
+
+impl Import {
+    fn new(out: &Path) -> Self {
+        Self {
+            chunk: ChunkWriter::new("mic", out, Arc::new(Stats::default())),
+            full: FullWriter::new("mic", out),
+            pending: Vec::with_capacity(IMPORT_BLOCK),
+        }
+    }
+
+    fn push(&mut self, sample: i16) -> Result<(), String> {
+        self.pending.push(sample);
+        if self.pending.len() == IMPORT_BLOCK {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> Result<(), String> {
+        if !self.pending.is_empty() {
+            self.chunk.write(&self.pending)?;
+            self.full.write(&self.pending)?;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+
+    /// Eardrop's own 16 kHz mono WAVs are read as they are; anything else is
+    /// decoded to that by ffmpeg. What was read before an error is kept, as the
+    /// macOS sidecar keeps it.
+    fn run(mut self, file: &Path) -> Result<(), String> {
+        let read = match hound::WavReader::open(file) {
+            Ok(wav) if wav.spec() == spec() => self.read_wav(wav),
+            _ => self.decode_with_ffmpeg(file),
+        };
+        let flushed = self.flush();
+        self.chunk.close();
+        self.full.close();
+        read.and(flushed)
+    }
+
+    fn read_wav(&mut self, mut wav: hound::WavReader<std::io::BufReader<File>>) -> Result<(), String> {
+        for sample in wav.samples::<i16>() {
+            self.push(sample.map_err(|e| format!("import read: {e}"))?)?;
+        }
+        Ok(())
+    }
+
+    fn decode_with_ffmpeg(&mut self, file: &Path) -> Result<(), String> {
+        let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut child = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-i"])
+            .arg(file)
+            .args(["-f", "s16le", "-ac", "1", "-ar", "16000", "-"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => format!("importing {name} needs ffmpeg, which isn't installed"),
+                _ => format!("ffmpeg: {e}"),
+            })?;
+        let mut stderr = child.stderr.take().expect("piped stderr");
+        let complaint = thread::spawn(move || {
+            let mut text = String::new();
+            let _ = stderr.read_to_string(&mut text);
+            text
+        });
+        let mut stdout = child.stdout.take().expect("piped stdout");
+        let mut bytes = vec![0u8; 64 * 1024];
+        let mut odd: Option<u8> = None;
+        let mut read = Ok(());
+        loop {
+            let n = match stdout.read(&mut bytes) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) => {
+                    read = Err(format!("ffmpeg read: {e}"));
+                    break;
+                }
+            };
+            let mut rest = &bytes[..n];
+            if let Some(low) = odd.take() {
+                self.push(i16::from_le_bytes([low, rest[0]]))?;
+                rest = &rest[1..];
+            }
+            let mut pairs = rest.chunks_exact(2);
+            for pair in &mut pairs {
+                self.push(i16::from_le_bytes([pair[0], pair[1]]))?;
+            }
+            odd = pairs.remainder().first().copied();
+        }
+        let status = child.wait().map_err(|e| format!("ffmpeg: {e}"))?;
+        let complaint = complaint.join().unwrap_or_default();
+        if !status.success() {
+            return Err(format!("ffmpeg could not decode {name}: {}", complaint.trim()));
+        }
+        read
+    }
+}
+
+fn out_dir(args: &[String]) -> Result<PathBuf, String> {
+    let out = args
+        .iter()
+        .position(|arg| arg == "--out")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&out).map_err(|e| format!("create {}: {e}", out.display()))?;
+    Ok(out)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -491,23 +615,26 @@ fn main() {
             return;
         }
         Some("--import") => {
-            emit_error("audio import is not implemented on Linux yet");
+            let imported = match args.get(2) {
+                Some(file) => out_dir(&args).and_then(|out| Import::new(&out).run(Path::new(file))),
+                None => Err("--import needs a file".into()),
+            };
+            if let Err(e) = &imported {
+                emit_error(e);
+            }
             emit(serde_json::json!({"event": "stopped"}));
-            std::process::exit(1);
+            std::process::exit(if imported.is_ok() { 0 } else { 1 });
         }
         _ => {}
     }
 
-    let out = args
-        .iter()
-        .position(|arg| arg == "--out")
-        .and_then(|i| args.get(i + 1))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    if let Err(e) = std::fs::create_dir_all(&out) {
-        emit_error(format!("create {}: {e}", out.display()));
-        return;
-    }
+    let out = match out_dir(&args) {
+        Ok(out) => out,
+        Err(e) => {
+            emit_error(e);
+            return;
+        }
+    };
 
     install_signals();
     // An orphan is adopted by the nearest subreaper (systemd --user), not
