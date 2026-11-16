@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Building2,
+  PictureInPicture2,
   Calendar,
   CircleCheck,
   Eye,
@@ -1875,6 +1876,15 @@ function ListeningHeader({ noteId }: { noteId: string }) {
         </span>
       )}
       <span className="ml-auto shrink-0 text-[11px] text-[var(--color-text-disabled)] tabular-nums">{formatElapsed(elapsed)}</span>
+      {/* The floating live transcript, for when it was closed or tucked away. */}
+      <button
+        type="button"
+        className="nd-btn-icon-sm shrink-0 -my-1"
+        title="Show the floating transcript"
+        onClick={() => void ipc.liveWindowShow()}
+      >
+        <PictureInPicture2 size={14} strokeWidth={1.7} />
+      </button>
     </div>
   );
 }

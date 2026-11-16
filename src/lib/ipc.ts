@@ -619,6 +619,8 @@ export const ipc = {
     invoke<void>("export_note_audio", { noteId, spec }),
   rediarizeNote: (noteId: string) => invoke<void>("rediarize_note", { noteId }),
   voicesList: () => invoke<KnownVoice[]>("voices_list"),
+  /** Brings back the floating live transcript (src-tauri/src/live_window.rs). */
+  liveWindowShow: () => invoke<void>("live_window_show"),
   voicesForget: (name: string) => invoke<void>("voices_forget", { name }),
 
   summaryPromptsList: () => invoke<SummaryPrompt[]>("summary_prompts_list"),

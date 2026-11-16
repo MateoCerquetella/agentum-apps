@@ -482,6 +482,8 @@ where
             commands::recording_stop,
             live_window::live_window_collapse,
             live_window::live_window_expand,
+            live_window::live_window_close,
+            live_window::live_window_show,
             voices::voices_list,
             voices::voices_forget,
             commands::import_audio,

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { Window as TauriWindow, getCurrentWindow } from "@tauri-apps/api/window";
-import { ChevronDown, ChevronUp, ExternalLink, Square } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink, Square, X } from "lucide-react";
 import { ipc, onRecordingStatus, type RecordingPhase } from "../lib/ipc";
 import { formatTime } from "../lib/captureClock";
 import { useThemeBoot } from "../lib/theme";
@@ -66,9 +66,9 @@ function dragFromAnywhere(e: React.MouseEvent) {
 
 /**
  * The floating live transcript (src-tauri/src/live_window.rs): a see-through
- * box in the middle of the screen that can be dragged and resized, which Hide
- * (or Esc) shrinks to a small bar at the bottom. Both go away when the
- * recording stops.
+ * box in the middle of the screen that can be dragged and resized. Hide (or
+ * Esc) tucks it into a small tab at the bottom centre; ✕ puts it away until
+ * the note or the tray asks for it again. Both go away when the recording stops.
  */
 export function LiveWindow() {
   // Light or dark as Settings says, like the main window, not only as the OS says.
@@ -85,7 +85,7 @@ export function LiveWindow() {
   return (
     <div className="h-screen">
       {boot.view === "pill" ? (
-        <LivePillView phase={phase} seconds={seconds} last={turns[turns.length - 1]} onExpand={expand} />
+        <LivePillView phase={phase} seconds={seconds} onExpand={expand} />
       ) : (
         <LiveCardView
           turns={turns}
@@ -94,6 +94,7 @@ export function LiveWindow() {
           onStop={() => void ipc.recordingStop()}
           onOpen={() => void openNote(boot.noteId)}
           onHide={collapse}
+          onClose={() => void invoke("live_window_close")}
           onResize={() => void getCurrentWindow().startResizeDragging("SouthEast")}
         />
       )}
@@ -194,6 +195,7 @@ export function LiveCardView({
   onStop,
   onOpen,
   onHide,
+  onClose,
   onResize,
 }: {
   turns: Turn[];
@@ -202,6 +204,7 @@ export function LiveCardView({
   onStop: () => void;
   onOpen: () => void;
   onHide: () => void;
+  onClose: () => void;
   onResize: () => void;
 }) {
   const body = useRef<HTMLDivElement>(null);
@@ -234,8 +237,16 @@ export function LiveCardView({
         <button type="button" className="nd-btn-icon-sm" title="Open the note" onClick={onOpen}>
           <ExternalLink size={14} strokeWidth={1.8} />
         </button>
-        <button type="button" className="nd-btn-icon-sm" title="Hide into a small bar at the bottom (Esc)" onClick={onHide}>
+        <button type="button" className="nd-btn-icon-sm" title="Hide into a small tab at the bottom (Esc)" onClick={onHide}>
           <ChevronDown size={16} strokeWidth={1.8} />
+        </button>
+        <button
+          type="button"
+          className="nd-btn-icon-sm"
+          title="Close (show it again from the note or the tray)"
+          onClick={onClose}
+        >
+          <X size={15} strokeWidth={1.8} />
         </button>
       </div>
       <div
@@ -277,20 +288,22 @@ export function LiveCardView({
   );
 }
 
-/** The small bar Hide leaves at the bottom of the screen: the time, the latest words, and the way back. */
+/**
+ * The tab Hide leaves at the bottom centre of the screen, flush with its edge
+ * so only a little of it shows: whether it is recording, for how long, and the
+ * way back to the box.
+ */
 export function LivePillView({
   phase,
   seconds,
-  last,
   onExpand,
 }: {
   phase: RecordingPhase;
   seconds: number;
-  last?: Turn;
   onExpand: () => void;
 }) {
   useEffect(() => {
-    // A focused button clicks itself on Enter or Space; only the bar's own keys land here.
+    // A focused button clicks itself on Enter or Space; only the tab's own keys land here.
     const onKey = (e: KeyboardEvent) =>
       !(e.target instanceof HTMLButtonElement) && (e.key === "Enter" || e.key === " ") && onExpand();
     window.addEventListener("keydown", onKey);
@@ -298,30 +311,15 @@ export function LivePillView({
   }, [onExpand]);
 
   return (
-    <div
-      onMouseDown={dragFromAnywhere}
-      className={`h-full flex items-center gap-2 pl-2.5 pr-0.5 ${GLASS} text-[var(--color-text)] text-xs rounded-full border border-[var(--color-line)] select-none overflow-hidden cursor-move`}
+    <button
+      type="button"
+      title="Show the live transcript (Enter)"
+      onClick={onExpand}
+      className={`w-full h-full flex items-center justify-center gap-1.5 ${GLASS} text-[var(--color-text)] text-[11px] leading-none rounded-t-lg border border-b-0 border-[var(--color-line)] select-none cursor-pointer`}
     >
       <StatusDot phase={phase} />
-      <span className="shrink-0 tabular-nums font-medium">{formatTime(seconds)}</span>
-      {last ? (
-        <>
-          <span className="shrink-0 font-semibold" style={{ color: COLOR[last.source] }}>
-            {SPEAKER[last.source]}
-          </span>
-          {/* Right-aligned so the newest words stay in view; older ones fade off the left. */}
-          <span className="flex-1 min-w-0 flex justify-end overflow-hidden whitespace-nowrap text-[var(--color-text-muted)] [mask-image:linear-gradient(to_right,transparent,black_20px)]">
-            <span>{last.text.slice(-200)}</span>
-          </span>
-        </>
-      ) : (
-        <span className="flex-1 min-w-0 truncate text-[var(--color-text-muted)]">
-          {phase === "paused" ? "Paused" : "Listening…"}
-        </span>
-      )}
-      <button type="button" className="nd-btn-icon-sm shrink-0" title="Show the live transcript (Enter)" onClick={onExpand}>
-        <ChevronUp size={15} strokeWidth={1.8} />
-      </button>
-    </div>
+      <span className="tabular-nums font-medium">{formatTime(seconds)}</span>
+      <ChevronUp size={12} strokeWidth={2} className="text-[var(--color-text-muted)]" />
+    </button>
   );
 }

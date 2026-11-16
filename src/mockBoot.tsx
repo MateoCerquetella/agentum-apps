@@ -1342,7 +1342,7 @@ const LIVE_TURNS: Turn[] = [
 ];
 
 function liveCase(view: "card" | "pill", turns: Turn[], phase: "recording" | "paused" = "recording"): Scenario {
-  const [width, height] = view === "card" ? [420, 380] : [240, 28];
+  const [width, height] = view === "card" ? [420, 380] : [120, 18];
   return {
     // A busy backdrop stands in for the meeting behind the see-through windows.
     wrap: (node) => (
@@ -1355,9 +1355,9 @@ function liveCase(view: "card" | "pill", turns: Turn[], phase: "recording" | "pa
     ),
     render: () =>
       view === "card" ? (
-        <LiveCardView turns={turns} phase={phase} seconds={754} onStop={() => {}} onOpen={() => {}} onHide={() => {}} onResize={() => {}} />
+        <LiveCardView turns={turns} phase={phase} seconds={754} onStop={() => {}} onOpen={() => {}} onHide={() => {}} onClose={() => {}} onResize={() => {}} />
       ) : (
-        <LivePillView phase={phase} seconds={754} last={turns[turns.length - 1]} onExpand={() => {}} />
+        <LivePillView phase={phase} seconds={754} onExpand={() => {}} />
       ),
     ipc: {},
   };

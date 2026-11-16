@@ -1,7 +1,9 @@
 //! The floating live transcript. A see-through box opens in the middle of the
 //! screen when recording starts and stays above the meeting app; the user can
-//! drag it and resize it. Hide shrinks it to a small bar at the bottom, and the
-//! bar brings it back. Both go away when the recording stops. Driven from `commands::emit_phase`, the funnel every
+//! drag it and resize it. Hide tucks it into a small tab at the bottom centre,
+//! and the tab brings it back. Close puts it away for the rest of the take;
+//! the note's recording header and the tray bring it back. Both go away when
+//! the recording stops. Driven from `commands::emit_phase`, the funnel every
 //! phase change goes through, as the tray is.
 //!
 //! Wayland compositors place windows themselves, so there the middle and the
@@ -25,13 +27,50 @@ struct Live {
     note_id: Option<String>,
     phase: Phase,
     clock: Clock,
+    /// The user closed the windows for this take: a resume after a pause must
+    /// not bring them back. Asking for them again clears it.
+    dismissed: bool,
 }
 
 static LIVE: Mutex<Live> = Mutex::new(Live {
     note_id: None,
     phase: Phase::Idle,
     clock: Clock { active_since: None, active_accum_ms: 0 },
+    dismissed: false,
 });
+
+/// What a phase change does to the windows.
+#[derive(Debug, PartialEq)]
+enum Action {
+    Open,
+    Close,
+    Nothing,
+}
+
+impl Live {
+    fn apply(&mut self, phase: Phase, note_id: Option<&str>, now: u64) -> Action {
+        self.clock.apply(phase, now);
+        self.phase = phase;
+        match (phase, note_id) {
+            (Phase::Recording, Some(note_id)) => {
+                self.note_id = Some(note_id.to_string());
+                if self.dismissed {
+                    Action::Nothing
+                } else {
+                    Action::Open
+                }
+            }
+            // Over once the user stops it: the transcript's tail and the
+            // speaker pass have the note to themselves.
+            (Phase::Stopping | Phase::Diarizing | Phase::Idle, _) => {
+                self.note_id = None;
+                self.dismissed = false;
+                Action::Close
+            }
+            _ => Action::Nothing,
+        }
+    }
+}
 
 fn live() -> std::sync::MutexGuard<'static, Live> {
     LIVE.lock().unwrap_or_else(|e| e.into_inner())
@@ -72,28 +111,50 @@ fn now_ms() -> u64 {
 }
 
 pub(crate) fn on_phase(app: &AppHandle, status: &RecordingStatus) {
-    let mut take = live();
-    take.clock.apply(status.phase, now_ms());
-    take.phase = status.phase;
-    match (status.phase, status.note_id.as_deref()) {
-        (Phase::Recording, Some(note_id)) => {
-            take.note_id = Some(note_id.to_string());
-            drop(take);
-            open(app);
-        }
-        // Over once the user stops it: the transcript's tail and the speaker
-        // pass have the note to themselves.
-        (Phase::Stopping | Phase::Diarizing | Phase::Idle, _) => {
-            take.note_id = None;
-            drop(take);
-            for label in [CARD, PILL] {
-                if let Some(window) = app.get_webview_window(label) {
-                    let _ = window.close();
-                }
-            }
-        }
-        _ => {}
+    let action = live().apply(status.phase, status.note_id.as_deref(), now_ms());
+    match action {
+        Action::Open => open(app),
+        Action::Close => close_all(app),
+        Action::Nothing => {}
     }
+}
+
+fn close_all(app: &AppHandle) {
+    for label in [CARD, PILL] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.close();
+        }
+    }
+}
+
+/// The ✕ on the box: put the windows away for the rest of this take.
+#[tauri::command]
+pub fn live_window_close(app: AppHandle) {
+    live().dismissed = true;
+    close_all(&app);
+}
+
+/// Bring the box back in the middle, from wherever the take's windows are:
+/// closed, tucked into the tab, or already open. Does nothing between takes.
+pub fn show(app: &AppHandle) {
+    {
+        let mut take = live();
+        if take.note_id.is_none() {
+            return;
+        }
+        take.dismissed = false;
+    }
+    if app.get_webview_window(CARD).is_none() && app.get_webview_window(PILL).is_none() {
+        open(app);
+    } else {
+        swap(app, PILL, CARD);
+    }
+}
+
+/// The note's recording header asks for the box back.
+#[tauri::command]
+pub fn live_window_show(app: AppHandle) {
+    show(&app);
 }
 
 /// The card, unless the take already has a window: a resume after a pause
@@ -159,7 +220,7 @@ fn build(app: &AppHandle, label: &'static str) -> tauri::Result<WebviewWindow> {
     // The frontend reads which note and view before its first render.
     let script = format!("window.__EARDROP_LIVE__ = {boot};");
     let (title, width, height) = if pill {
-        ("Eardrop Live Pill", 240.0, 28.0)
+        ("Eardrop Live Pill", 120.0, 18.0)
     } else {
         ("Eardrop Live", 420.0, 380.0)
     };
@@ -205,15 +266,31 @@ fn place(window: &WebviewWindow, label: &str) {
     let (Ok(Some(monitor)), Ok(size)) = (window.current_monitor(), window.outer_size()) else {
         return;
     };
-    let margin = (10.0 * monitor.scale_factor()) as i32;
+    // Flush with the bottom edge, so only the tab shows.
     let x = monitor.position().x + (monitor.size().width as i32 - size.width as i32) / 2;
-    let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - margin;
+    let y = monitor.position().y + monitor.size().height as i32 - size.height as i32;
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn take() -> Live {
+        Live { note_id: None, phase: Phase::Idle, clock: Clock::default(), dismissed: false }
+    }
+
+    #[test]
+    fn a_closed_box_stays_closed_for_the_take_and_comes_back_with_the_next() {
+        let mut live = take();
+        assert_eq!(live.apply(Phase::Recording, Some("n1"), 0), Action::Open);
+        live.dismissed = true; // the ✕
+        assert_eq!(live.apply(Phase::Paused, Some("n1"), 10), Action::Nothing);
+        assert_eq!(live.apply(Phase::Recording, Some("n1"), 20), Action::Nothing, "a resume keeps it closed");
+        assert_eq!(live.apply(Phase::Stopping, Some("n1"), 30), Action::Close);
+        assert!(!live.dismissed && live.note_id.is_none());
+        assert_eq!(live.apply(Phase::Recording, Some("n2"), 40), Action::Open, "the next take opens it again");
+    }
 
     #[test]
     fn the_clock_counts_only_recording_time_and_restarts_with_the_next_take() {

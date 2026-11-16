@@ -67,6 +67,7 @@ pub const TOGGLE_EVENT: &str = "menubar://toggle-record";
 
 const ID_START: &str = "menubar-start";
 const ID_STOP: &str = "menubar-stop";
+const ID_LIVE: &str = "menubar-live";
 const ID_OPEN: &str = "menubar-open";
 const ID_QUIT: &str = "menubar-quit";
 
@@ -76,6 +77,9 @@ pub struct MenuBar {
     tray: TrayIcon,
     start: MenuItem<tauri::Wry>,
     stop: MenuItem<tauri::Wry>,
+    /// Brings back the floating live transcript (live_window.rs), whenever Stop
+    /// can be pressed.
+    live: MenuItem<tauri::Wry>,
     /// Note id of the recording to name in a "saved" notification: one started
     /// with no window on screen, or started or stopped by a link. Cleared when
     /// that recording finishes.
@@ -339,6 +343,7 @@ fn icon_for(glyph: TrayGlyph) -> (Image<'static>, bool) {
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let start = MenuItem::with_id(app, ID_START, "Start recording", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, ID_STOP, "Stop recording", false, None::<&str>)?;
+    let live = MenuItem::with_id(app, ID_LIVE, "Show live transcript", false, None::<&str>)?;
     let open = MenuItem::with_id(app, ID_OPEN, "Open Eardrop", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, ID_QUIT, "Quit Eardrop", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -346,6 +351,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         &[
             &start,
             &stop,
+            &live,
             &PredefinedMenuItem::separator(app)?,
             &open,
             &PredefinedMenuItem::separator(app)?,
@@ -366,6 +372,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             // already encodes which of the two is meaningful, so the toggle
             // can never resolve to the wrong one.
             ID_START | ID_STOP => toggle_recording(app),
+            ID_LIVE => crate::live_window::show(app),
             ID_OPEN => show_main_window(app),
             ID_QUIT => app.exit(0),
             _ => {}
@@ -376,6 +383,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         tray,
         start,
         stop,
+        live,
         headless_note: Mutex::new(None),
         showing_glyph: Mutex::new(TrayGlyph::Idle),
         registered: Mutex::new(String::new()),
@@ -800,6 +808,7 @@ pub fn on_phase(app: &AppHandle, phase: Phase) {
     let want = tray_menu_state(phase);
     let _ = mb.start.set_enabled(want.start_enabled);
     let _ = mb.stop.set_enabled(want.stop_enabled);
+    let _ = mb.live.set_enabled(want.stop_enabled);
 
     let mut showing = mb.showing_glyph.lock();
     if *showing != want.glyph {

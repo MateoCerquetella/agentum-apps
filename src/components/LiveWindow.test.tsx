@@ -41,7 +41,8 @@ describe("LiveWindow", () => {
     window.__EARDROP_LIVE__ = card;
     const stop = vi.fn(() => null);
     const collapse = vi.fn(() => null);
-    mockTauri({ recording_stop: stop, live_window_collapse: collapse }, { events: true });
+    const close = vi.fn(() => null);
+    mockTauri({ recording_stop: stop, live_window_collapse: collapse, live_window_close: close }, { events: true });
     render(<LiveWindow />);
 
     await act(async () => {
@@ -57,27 +58,25 @@ describe("LiveWindow", () => {
 
     await userEvent.click(screen.getByTitle("Stop recording"));
     expect(stop).toHaveBeenCalled();
-    await userEvent.click(screen.getByTitle("Hide into a small bar at the bottom (Esc)"));
+    await userEvent.click(screen.getByTitle("Hide into a small tab at the bottom (Esc)"));
     expect(collapse).toHaveBeenCalledTimes(1);
     await userEvent.keyboard("{Escape}");
     expect(collapse).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByTitle("Close (show it again from the note or the tray)"));
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("opens as a pill on the take's phase and time, and brings the card back", async () => {
+  it("opens as the tab on the take's time, and brings the box back", async () => {
     window.__EARDROP_LIVE__ = { ...card, view: "pill", phase: "paused", clock: { activeSince: null, activeAccumMs: 65_000 } };
     const expand = vi.fn(() => null);
     mockTauri({ live_window_expand: expand }, { events: true });
     render(<LiveWindow />);
 
-    expect(screen.getByText("Paused")).toBeInTheDocument();
     expect(screen.getByText("1:05")).toBeInTheDocument();
-    await act(async () => {
-      await emit("live_line", { noteId: "note-1", source: "sys", startMs: 0, text: "Let's pick it up after lunch." });
-    });
-    expect(await screen.findByText("Let's pick it up after lunch.")).toBeInTheDocument();
-    expect(screen.getByText("Call")).toBeInTheDocument();
+    expect(screen.queryByTitle("Stop recording")).not.toBeInTheDocument();
     await userEvent.click(screen.getByTitle("Show the live transcript (Enter)"));
     expect(expand).toHaveBeenCalledTimes(1);
+    (document.activeElement as HTMLElement | null)?.blur();
     await userEvent.keyboard("{Enter}");
     expect(expand).toHaveBeenCalledTimes(2);
   });
