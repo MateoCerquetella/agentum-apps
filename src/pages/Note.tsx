@@ -3594,18 +3594,20 @@ export const TranscriptPlayer = memo(function TranscriptPlayer({
   }, [editingKey, editText]);
 
   // Seek to a millisecond offset within a given session. When it's the
-  // already-loaded session, seek + play inline; otherwise swap the source to
-  // that session and apply the seek once it loads. Clicking a word/line
-  // always starts playback (matches the pre-session behaviour).
+  // already-loaded session, seek inline; otherwise swap the source to that
+  // session and apply the seek once it loads. A click on a word or a line
+  // moves the playhead and keeps the player as it was: playback carries on
+  // if it was playing, and never starts from a click, since clicking into the
+  // text to read or select it after a meeting started the audio. Play starts it.
   function seekInSession(sessionId: string, ms: number) {
+    const a = audioRef.current;
+    const wasPlaying = !!a && !a.paused;
     if (sessionId === activeSessionIdRef.current) {
-      const a = audioRef.current;
       if (!a) return;
       a.currentTime = ms / 1000;
-      a.play().catch(() => {});
       return;
     }
-    pendingSeekRef.current = { ms, play: true };
+    pendingSeekRef.current = { ms, play: wasPlaying };
     setActiveSessionId(sessionId);
   }
 
@@ -3898,7 +3900,7 @@ export const TranscriptPlayer = memo(function TranscriptPlayer({
                   <button
                     type="button"
                     onClick={() => seekInSession(g.sessionId, g.startMs)}
-                    title="Click to play from here"
+                    title="Move playback here"
                     // `w-full` for the same reason as the textarea above: a
                     // button shrink-wraps its text outside a flex row.
                     className="text-left w-full flex-1 nd-bare cursor-text"

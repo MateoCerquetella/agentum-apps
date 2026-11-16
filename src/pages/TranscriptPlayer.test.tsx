@@ -123,7 +123,34 @@ describe("TranscriptPlayer session seek (BUG A/B)", () => {
     // unchanged). Before the fix this stayed 0 and the seek stranded.
     const audio = audioEl(container);
     await waitFor(() => expect(audio.currentTime).toBe(5));
-    expect(audio.play).toHaveBeenCalled();
+  });
+
+  it("a click moves the playhead without starting the audio, and keeps it playing if it was", async () => {
+    const timeline = [
+      entry({ sessionId: "s1", sessionIndex: 0, text: "hello", startMs: 0, endMs: 1000, words: [{ text: "hello", start_ms: 0, end_ms: 1000 }] }),
+      entry({ sessionId: "s2", sessionIndex: 1, text: "world", startMs: 0, endMs: 1000, words: [{ text: "world", start_ms: 5000, end_ms: 6000 }] }),
+    ];
+    const { container } = renderPlayer({
+      sessions: [session({ id: "s1", index: 1 }), session({ id: "s2", index: 2 })],
+      timeline,
+      fallbackPlaybackUrl: "asset://legacy-playback.wav",
+    });
+    // The player appears once the backend says this device can play audio.
+    await waitFor(() => expect(audioEl(container)).not.toBeNull());
+    const audio = audioEl(container);
+    vi.mocked(audio.play).mockClear();
+
+    // Paused, as after a meeting: reading the text must not start the audio.
+    fireEvent.click(await screen.findByText("hello"));
+    await waitFor(() => expect(audio.currentTime).toBe(0));
+    fireEvent.click(screen.getByText("world"));
+    await waitFor(() => expect(audio.currentTime).toBe(5));
+    expect(audio.play).not.toHaveBeenCalled();
+
+    // Playing: a click in the other take carries playback on there.
+    Object.defineProperty(audio, "paused", { configurable: true, get: () => false });
+    fireEvent.click(screen.getByText("hello"));
+    await waitFor(() => expect(audio.play).toHaveBeenCalled());
   });
 
   it("legacy zero-session note: text renders and click-to-seek still works", async () => {
