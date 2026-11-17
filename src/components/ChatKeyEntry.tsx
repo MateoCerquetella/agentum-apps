@@ -3,9 +3,8 @@ import { cloudApi, type ChatKeyMeta } from "../lib/cloud";
 import { ipc } from "../lib/ipc";
 import { Btn } from "../pages/settings/components/Btn";
 
-// Shared masked key-entry for workspace BYOK activation (issues #75/#76). Used
-// by both the workspace-settings panel (ChatKeyPanel) and the chat activation
-// pane, so the test-on-save flow + security posture live in one place: the key
+// Masked key-entry for workspace BYOK activation (issues #75/#76), used by
+// the chat activation pane, so the test-on-save flow + security posture live in one place: the key
 // is `type="password"`, sent straight to the server hook, cleared the instant
 // it's saved, and never persisted client-side. The "use the key from Settings"
 // shortcut reads the personal Keychain key entirely in Rust — it never enters

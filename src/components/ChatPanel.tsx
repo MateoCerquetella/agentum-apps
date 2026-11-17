@@ -566,8 +566,8 @@ export function ChatPanel({
   );
 
   // Chat is pinned to the loaded context (issue #58). The chat follows the
-  // active workspace (Personal when none) — there's no tenant picker; the
-  // sidebar WorkspaceSwitcher is the only way to change where chat goes. We read
+  // active workspace (Personal when none, and always now that team workspaces
+  // are gone) — there's no tenant picker. We read
   // the current workspace id to re-key the load effect (a switch reloads the
   // other context's conversation) and the name for the context indicator.
   const workspaceName = useCloudStore((s) =>

@@ -106,7 +106,7 @@ pub struct MenuBar {
 /// "recording, paused" is exactly where a single red icon lies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TrayGlyph {
-    /// The bee. Nothing has the microphone.
+    /// Eardrop's mark. Nothing has the microphone.
     Idle,
     /// Red disc, stop square. Being captured now.
     Recording,
@@ -174,29 +174,27 @@ const PAUSE_BAR_HALF_W: f32 = 0.05;
 const PAUSE_BAR_CENTRE: f32 = 0.105;
 const PAUSE_RADIUS: f32 = 0.022;
 
-/// Proportions of the glyph, as fractions of its box: a bumblebee — a rounded
-/// body with two antennae — matching the mark the app itself uses (see
-/// `icons/bee.svg`). The values are optically corrected for the 18pt the menu
-/// bar renders at, which is the only size this is ever seen at: strokes that
-/// look right in the app's icon come out sub-pixel here.
-const BODY_CX: f32 = 0.5;
-/// The body is the *upper* half of an ellipse centred on its own flat bottom
-/// edge — a dome, not a disc.
-const BODY_BOTTOM: f32 = 0.90;
-const BODY_RX: f32 = 0.44;
-const BODY_RY: f32 = 0.43;
-/// Each antenna is a stroke from the top of the body out to the upper corner.
-const ANTENNA_INNER: (f32, f32) = (0.42, 0.50);
-const ANTENNA_OUTER: (f32, f32) = (0.24, 0.13);
-const ANTENNA_HALF_WIDTH: f32 = 0.042;
+/// Eardrop's mark as the idle glyph, in fractions of its box: a bold E inside
+/// a square frame, the app icon's own shape (`icons/icon.png`). The strokes
+/// are thicker than the icon's hairline frame: the menu bar draws this at
+/// 18pt, where a hairline comes out sub-pixel.
+const FRAME_OUTER: (f32, f32) = (0.06, 0.94);
+const FRAME_STROKE: f32 = 0.08;
+/// The E: a stem and three arms, the middle one a little shorter.
+const E_STEM: (f32, f32) = (0.30, 0.42);
+const E_TOP: f32 = 0.24;
+const E_BOTTOM: f32 = 0.76;
+const E_ARM: f32 = 0.11;
+const E_ARM_END: f32 = 0.71;
+const E_MIDDLE_END: f32 = 0.64;
 
-/// The bee glyph as straight (non-premultiplied) RGBA.
+/// The idle glyph as straight (non-premultiplied) RGBA.
 ///
 /// Drawn rather than shipped as a PNG so there is no second asset to keep in
 /// sync with the app's own mark, and no image decoder feature to enable.
-/// Coverage is 3×3 supersampled, which is what keeps the dome's edge and the
-/// antennae from looking notched at this size.
-pub(crate) fn bee_glyph_rgba(size: u32, rgb: (u8, u8, u8)) -> Vec<u8> {
+/// Coverage is 3×3 supersampled, which keeps the edges from looking notched at
+/// this size.
+pub(crate) fn mark_glyph_rgba(size: u32, rgb: (u8, u8, u8)) -> Vec<u8> {
     let s = size as f32;
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
@@ -217,41 +215,35 @@ pub(crate) fn bee_glyph_rgba(size: u32, rgb: (u8, u8, u8)) -> Vec<u8> {
     out
 }
 
-/// Is this point (in 0..1 glyph space) inside the bee?
+/// Is this point (in 0..1 glyph space) on the frame or the E?
 fn covers(px: f32, py: f32) -> bool {
-    // Body: the top half of an ellipse sitting on `BODY_BOTTOM`.
-    let dx = (px - BODY_CX) / BODY_RX;
-    let dy = (py - BODY_BOTTOM) / BODY_RY;
-    if py <= BODY_BOTTOM && dx * dx + dy * dy <= 1.0 {
+    let (lo, hi) = FRAME_OUTER;
+    let in_outer = (lo..=hi).contains(&px) && (lo..=hi).contains(&py);
+    let in_inner = (lo + FRAME_STROKE..=hi - FRAME_STROKE).contains(&px)
+        && (lo + FRAME_STROKE..=hi - FRAME_STROKE).contains(&py);
+    if in_outer && !in_inner {
         return true;
     }
-    // Antennae: one stroke and its mirror image.
-    let mirrored = (1.0 - px, py);
-    on_antenna(px, py) || on_antenna(mirrored.0, mirrored.1)
+    if !(E_TOP..=E_BOTTOM).contains(&py) || px < E_STEM.0 {
+        return false;
+    }
+    if px <= E_STEM.1 {
+        return true; // the stem
+    }
+    let middle = (E_TOP + E_BOTTOM) / 2.0;
+    let on_arm = |top: f32| (top..=top + E_ARM).contains(&py);
+    (on_arm(E_TOP) || on_arm(E_BOTTOM - E_ARM)) && px <= E_ARM_END
+        || on_arm(middle - E_ARM / 2.0) && px <= E_MIDDLE_END
 }
-
-/// Distance from a point to the antenna segment, as a round-capped stroke.
-fn on_antenna(px: f32, py: f32) -> bool {
-    let (ax, ay) = ANTENNA_OUTER;
-    let (bx, by) = ANTENNA_INNER;
-    let (vx, vy) = (bx - ax, by - ay);
-    let (wx, wy) = (px - ax, py - ay);
-    let t = ((wx * vx + wy * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
-    let (cx, cy) = (ax + vx * t, ay + vy * t);
-    let (ddx, ddy) = (px - cx, py - cy);
-    ddx * ddx + ddy * ddy <= ANTENNA_HALF_WIDTH * ANTENNA_HALF_WIDTH
-}
-
-
 
 /// A filled red disc with a white mark in it — the recording and paused
 /// glyphs, which differ only in `inner`.
 ///
-/// Deliberately a different *shape* from the idle bee, not the same shape in a
+/// Deliberately a different *shape* from the idle mark, not the same shape in a
 /// different colour: the state survives being read by someone who can't tell
-/// the two colours apart, and the mark carries meaning a recoloured bee can't.
+/// the two colours apart, and the disc carries meaning a recoloured mark can't.
 ///
-/// Two colours in one image, so unlike the bee these can't be template icons —
+/// Two colours in one image, so unlike the mark these can't be template icons —
 /// which is the point. The white mark is opaque rather than punched through to
 /// the wallpaper, so it holds its contrast over any desktop.
 fn disc_glyph_rgba(size: u32, inner: fn(f32, f32) -> bool) -> Vec<u8> {
@@ -325,7 +317,7 @@ fn in_pause_bars(ax: f32, ay: f32) -> bool {
 /// disc drawn as a template would come out flat black.
 fn icon_for(glyph: TrayGlyph) -> (Image<'static>, bool) {
     let rgba = match glyph {
-        TrayGlyph::Idle => bee_glyph_rgba(ICON_PX, (0, 0, 0)),
+        TrayGlyph::Idle => mark_glyph_rgba(ICON_PX, (0, 0, 0)),
         TrayGlyph::Recording => disc_glyph_rgba(ICON_PX, in_stop_square),
         TrayGlyph::Paused => disc_glyph_rgba(ICON_PX, in_pause_bars),
     };
@@ -913,7 +905,7 @@ mod tests {
         );
     }
 
-    // Only the bee is a template image; a red disc drawn as one comes out flat
+    // Only the mark is a template image; a red disc drawn as one comes out flat
     // black, which is the failure this pairing exists to prevent.
     #[test]
     fn only_the_idle_glyph_is_a_template() {
@@ -1048,9 +1040,9 @@ mod tests {
     }
 
     #[test]
-    fn draws_a_bee_that_fits_its_box() {
+    fn draws_the_e_mark_that_fits_its_box() {
         let px = 44u32;
-        let rgba = bee_glyph_rgba(px, (1, 2, 3));
+        let rgba = mark_glyph_rgba(px, (1, 2, 3));
         assert_eq!(rgba.len() as u32, px * px * 4);
 
         let alpha = |x: f32, y: f32| {
@@ -1058,18 +1050,23 @@ mod tests {
             let yi = (y * px as f32) as u32;
             rgba[((yi * px + xi) * 4 + 3) as usize]
         };
-        // Solid through the middle of the body, empty in the bottom corners:
-        // a dome sitting on its own flat edge, not a box and not a full disc.
-        assert_eq!(alpha(0.5, 0.7), 255);
-        assert_eq!(alpha(0.02, 0.88), 0);
-        assert_eq!(alpha(0.98, 0.88), 0);
-        // Nothing below the body's flat bottom.
-        assert_eq!(alpha(0.5, 0.97), 0);
-        // Two antennae up top, and clear sky between them — the gap is what
-        // makes it read as a bee rather than a blob.
-        assert_eq!(alpha(0.22, 0.13), 255);
-        assert_eq!(alpha(0.78, 0.13), 255);
-        assert_eq!(alpha(0.5, 0.13), 0);
+        // A frame with clear space inside it and nothing outside it.
+        assert_eq!(alpha(0.09, 0.5), 255);
+        assert_eq!(alpha(0.91, 0.5), 255);
+        assert_eq!(alpha(0.5, 0.09), 255);
+        assert_eq!(alpha(0.02, 0.02), 0);
+        assert_eq!(alpha(0.2, 0.5), 0);
+        // The E: a stem, three arms, and gaps between the arms, which are what
+        // make it read as an E rather than a block.
+        assert_eq!(alpha(0.36, 0.5), 255);
+        assert_eq!(alpha(0.6, 0.31), 255);
+        assert_eq!(alpha(0.6, 0.5), 255);
+        assert_eq!(alpha(0.6, 0.69), 255);
+        assert_eq!(alpha(0.6, 0.41), 0);
+        assert_eq!(alpha(0.6, 0.59), 0);
+        // The middle arm is the short one.
+        assert_eq!(alpha(0.68, 0.5), 0);
+        assert_eq!(alpha(0.68, 0.31), 255);
         // Colour is carried on every pixel; only alpha shapes the glyph.
         assert_eq!(&rgba[0..3], &[1, 2, 3]);
     }
