@@ -39,3 +39,16 @@ prints = voiceprints(turns, embeddings, labels)
 assert set(prints) == {"0", "1"}
 assert np.dot(prints["0"]["embedding"], np.eye(16)[0]) > 0.95 and np.dot(prints["1"]["embedding"], np.eye(16)[1]) > 0.95
 print("diarize fingerprints ok")
+
+# A third person who mostly listens still counts once they have said enough to
+# vote (24 s beside two people's 200 s each, over the 3% floor), while a lone
+# 1.5 s fragment that sounds like nobody joins the closest voice.
+from diarize import THRESHOLD_OFFSET  # noqa: E402
+
+talkers = np.vstack([voice(0, 20, 4), voice(1, 20, 5), voice(2, 3, 6), voice(3, 1, 7)])
+spans = [(k * 12.0, k * 12.0 + 10.0) for k in range(40)] + [(500.0 + k * 10, 508.0 + k * 10) for k in range(3)] + [(600.0, 601.5)]
+quiet = label_turns(spans, talkers, 0.5 + THRESHOLD_OFFSET, -1)
+assert len(set(quiet)) == 3, quiet
+assert len(set(quiet[40:43])) == 1 and quiet[40] not in quiet[:40], "the quiet person is their own voice"
+assert quiet[43] in quiet[:43], "a fragment is not a fourth person"
+print("quiet speaker ok")

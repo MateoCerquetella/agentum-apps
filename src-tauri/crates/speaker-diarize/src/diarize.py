@@ -29,9 +29,26 @@ SEGMENTATION = "sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 EMBEDDING = "models/wespeaker_en_voxceleb_resnet34_LM.onnx"
 # Shorter turns embed too noisily to vote; they join the closest voice after.
 MIN_VOTING_SECONDS = 1.0
-# A voice with less speech than this is a cough, a laugh or a click, not a
-# person: it joins the closest voice. Not applied when the speaker count is set.
+# A voice with less than this share of the stream's voting speech (turns of a
+# second or more) is a fragment, not a person: a cough, crosstalk, or a few
+# turns of someone already found that embedded a little off. It joins the
+# closest voice. At least MIN_VOICE_SECONDS, so a short call keeps a person's
+# few seconds; at most MAX_VOICE_FLOOR, because a real person who mostly
+# answers in short turns can vote with under half a minute (26 s and 31 s on
+# the two calls below, where every fragment was under 10 s). Not applied when
+# the speaker count is set.
+MIN_VOICE_SHARE = 0.03
 MIN_VOICE_SECONDS = 5.0
+MAX_VOICE_FLOOR = 15.0
+# Eardrop's stored threshold is calibrated for the Mac engine; this diarizer
+# compares average cosine similarity between groups of turns and wants a
+# higher bar. Measured on two real calls' system audio: at 0.50 a 4-person
+# call (3 remote) came back as 1 remote voice, because two people over call
+# audio score about 0.58 against each other. At 0.65, with the floor above,
+# that call gives its 3 remote voices and a 66-minute 2-person call stays at 2
+# (0.70 split the second call into 3). The stored value still moves it the
+# same way: higher keeps more voices apart.
+THRESHOLD_OFFSET = 0.15
 # sherpa-onnx runs on one thread unless told otherwise; an hour of meeting took
 # six minutes a stream that way.
 THREADS = max(1, min(8, (os.cpu_count() or 2) // 2))
@@ -100,7 +117,8 @@ def label_turns(turns, embeddings, threshold: float, speakers: int) -> list[int]
     groups = [[voting[k] for k in g] for g in average_linkage(embeddings[voting], threshold, speakers)]
     if speakers <= 0:
         talk = [sum(length[k] for k in g) for g in groups]
-        kept = [g for g, t in zip(groups, talk) if t >= MIN_VOICE_SECONDS] or [groups[int(np.argmax(talk))]]
+        floor = max(MIN_VOICE_SECONDS, min(MAX_VOICE_FLOOR, MIN_VOICE_SHARE * sum(talk)))
+        kept = [g for g, t in zip(groups, talk) if t >= floor] or [groups[int(np.argmax(talk))]]
         groups = kept
     centroids = np.array([embeddings[g].mean(axis=0) for g in groups])
     centroids /= np.linalg.norm(centroids, axis=1, keepdims=True)
@@ -169,7 +187,7 @@ def main() -> int:
 
     turns = find_turns(audio, args.base)
     embeddings = embed(audio, turns, args.base) if turns else np.zeros((0, 0))
-    labels = label_turns(turns, embeddings, args.threshold, args.num_speakers) if turns else []
+    labels = label_turns(turns, embeddings, args.threshold + THRESHOLD_OFFSET, args.num_speakers) if turns else []
     if args.voices_out:
         with open(args.voices_out, "w") as f:
             json.dump(voiceprints(turns, embeddings, labels), f)

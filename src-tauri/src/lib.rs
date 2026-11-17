@@ -122,6 +122,11 @@ where
     F: FnOnce(sync::SyncContext) -> Arc<dyn sync::SyncObserver> + Send + 'static,
 {
     tauri::Builder::default()
+        // First, as the plugin asks: a second launch must stop before any
+        // other plugin or the meeting detector starts.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            menubar::show_main_window(app);
+        }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
@@ -144,8 +149,10 @@ where
                 // With `close_to_tray` on, the close button hides the window and
                 // drops the Dock icon instead of ending the process, so a
                 // tray-started recording can outlive the window. Off (the
-                // default), this is inert and closing still quits.
-                if menubar::hide_on_close(window.app_handle()) {
+                // default), this is inert and closing still quits. The main
+                // window only: the floating transcript and the meeting prompt
+                // close for real, or their ✕ and their own closes do nothing.
+                if window.label() == "main" && menubar::hide_on_close(window.app_handle()) {
                     api.prevent_close();
                 }
             }
@@ -261,6 +268,17 @@ where
             tauri::async_runtime::spawn(voices::backfill(app.handle().clone()));
             // Decoded copies of kept audio a reader left when the app stopped.
             kept_audio::remove_stale_copies();
+            // Takes whose post-stop chain the last run never finished get
+            // listed again, so Re-diarize can finish them.
+            if let Ok(dir) = app.path().app_data_dir() {
+                if let Ok(notes) = std::fs::read_dir(sessions::recordings_root(&dir)) {
+                    for note in notes.flatten().filter(|n| n.path().is_dir()) {
+                        for id in sessions::adopt_unfinished_takes(&note.path()) {
+                            eprintln!("sessions: listed unfinished take {id} of {:?}", note.file_name());
+                        }
+                    }
+                }
+            }
             // One-shot migration of the legacy single-custom-prompt setting
             // into the summary_prompts table. Same flag-guarded shape as the
             // migration above.

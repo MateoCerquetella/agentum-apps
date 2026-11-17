@@ -97,6 +97,11 @@ sha2 = "0.10"
 base64 = "0.22"
 # `eardrop://` links. Same minor as `@tauri-apps/plugin-deep-link` in package.json.
 tauri-plugin-deep-link = "~2.4"
+# One Eardrop at a time. A second launch (the app launcher while the login
+# copy runs in the tray) used to start a second app: two meeting detectors,
+# two prompts for one call, two recorders. Now it brings the running one
+# forward and exits. `deep-link` hands an eardrop:// link to the running copy.
+tauri-plugin-single-instance = { version = "~2.4", features = ["deep-link"] }
 # Kept recordings are stored compressed (kept_audio.rs): the mic and call audio
 # as FLAC (flacenc writes, claxon reads, both pure Rust), the playback mix as
 # Ogg Opus. opus builds libopus from its bundled source with cmake, which

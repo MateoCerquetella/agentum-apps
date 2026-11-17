@@ -370,6 +370,67 @@ pub fn append_session(
     Ok(index)
 }
 
+/// Takes whose post-stop chain never finished: a session dir holding chunk
+/// timings and kept audio that the manifest never got. The app quitting during
+/// a long diarize (or, before Eardrop kept to one copy, a second copy running)
+/// leaves exactly this, and such a take is stranded: the note shows its text
+/// but nothing lists the take, so nothing can re-diarize it. Oldest first.
+pub fn unfinished_takes(recordings_dir: &Path) -> Vec<String> {
+    let listed: Vec<String> = read_manifest(recordings_dir)
+        .map(|m| m.sessions.into_iter().map(|e| e.id).collect())
+        .unwrap_or_default();
+    let Ok(entries) = std::fs::read_dir(recordings_dir) else { return Vec::new() };
+    let mut found: Vec<(std::time::SystemTime, String)> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name().to_str()?.to_string(), e.path())))
+        .filter(|(_, id, dir)| {
+            is_safe_session_id(id)
+                && id != LEGACY_SESSION_ID
+                && !listed.contains(id)
+                && dir.join("chunks.json").is_file()
+                && replayable_stream_count(dir) > 0
+        })
+        .map(|(modified, id, _)| (modified, id))
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Give every unfinished take ([`unfinished_takes`]) its manifest entry, so the
+/// note lists it again and Re-diarize can finish what the chain didn't. Left
+/// alone on a pre-sessions note whose assets are still flat: a manifest there
+/// would hide the flat take. Returns the ids adopted.
+pub fn adopt_unfinished_takes(recordings_dir: &Path) -> Vec<String> {
+    if read_manifest(recordings_dir).is_none() && has_flat_assets(recordings_dir) {
+        return Vec::new();
+    }
+    let mut adopted = Vec::new();
+    for id in unfinished_takes(recordings_dir) {
+        let dir = recordings_dir.join(&id);
+        let streams: Vec<String> = ["mic", "sys"]
+            .into_iter()
+            .filter(|name| crate::kept_audio::find(&dir, name).is_some())
+            .map(str::to_string)
+            .collect();
+        let duration_ms = streams
+            .iter()
+            .filter_map(|name| crate::kept_audio::find(&dir, name).and_then(|p| crate::kept_audio::duration_ms(&p)))
+            .max()
+            .unwrap_or(0);
+        let said_something = std::fs::read_to_string(dir.join("chunks.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("chunks").and_then(|c| c.as_array()).map(|c| !c.is_empty()))
+            .unwrap_or(false);
+        let transcribed = if said_something { Transcribed::Yes } else { Transcribed::No };
+        if append_session(recordings_dir, &id, "", duration_ms, streams, transcribed).is_ok() {
+            adopted.push(id);
+        }
+    }
+    adopted
+}
+
 /// Record that one take has been transcribed (#146): flip
 /// [`SessionEntry::transcribed`] to `true`. Returns `false` when the note has
 /// no manifest entry with that id — the caller has nothing to correct, and
@@ -1930,6 +1991,35 @@ mod tests {
 
         touch(&dir.join("sys.wav"));
         assert!(session_has_replayable_audio(&dir));
+    }
+
+    #[test]
+    fn a_take_whose_chain_never_finished_is_listed_again() {
+        // The app quit during a 40-minute meeting's diarize: the take's audio
+        // and chunk timings were kept, the manifest entry never written.
+        let tmp = TempDir::new().unwrap();
+        let rec = recordings_dir(tmp.path(), "note1");
+        let done = "aaaaaaaa-0000-0000-0000-000000000001";
+        append_session(&rec, done, "", 60_000, vec!["mic".into()], Transcribed::Yes).unwrap();
+        touch(&rec.join(done).join("mic.flac"));
+        let stranded = rec.join("aaaaaaaa-0000-0000-0000-000000000002");
+        std::fs::create_dir_all(&stranded).unwrap();
+        crate::wav::write_pcm16_mono_16k_blocking(&stranded.join("mic.wav"), &vec![0i16; 32_000]).unwrap();
+        crate::wav::write_pcm16_mono_16k_blocking(&stranded.join("sys.wav"), &vec![0i16; 16_000]).unwrap();
+        std::fs::write(stranded.join("chunks.json"), r#"{"chunks":[{"source":"mic","start_ms":0,"text":"hola"}]}"#).unwrap();
+        // A dir with no chunk timings is not a take worth reviving.
+        touch(&rec.join("aaaaaaaa-0000-0000-0000-000000000003").join("mic.wav"));
+
+        assert_eq!(unfinished_takes(&rec), vec!["aaaaaaaa-0000-0000-0000-000000000002".to_string()]);
+        assert_eq!(adopt_unfinished_takes(&rec).len(), 1);
+        let sessions = resolve_sessions(&rec);
+        assert_eq!(sessions.len(), 2);
+        let (entry, _) = &sessions[1];
+        assert_eq!(entry.index, 2);
+        assert_eq!(entry.duration_ms, 2_000, "from the longer stream");
+        assert_eq!(entry.streams, vec!["mic".to_string(), "sys".to_string()]);
+        assert!(entry.transcribed);
+        assert!(unfinished_takes(&rec).is_empty(), "adopting is once");
     }
 
     #[test]
