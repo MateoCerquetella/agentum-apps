@@ -12,6 +12,7 @@ mod languages;
 mod presets;
 mod wav;
 mod kept_audio;
+mod windows;
 mod recording;
 mod menubar;
 mod meeting;
@@ -101,6 +102,9 @@ pub struct AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A crash should leave a message: a desktop launch's stderr is /dev/null.
+    #[cfg(target_os = "linux")]
+    windows::log_stderr_to_file();
     // With the `cloud` feature (default), install the live cloud-sync observer:
     // it starts the worker once configured + signed in and restarts it on
     // login / workspace switch. Without the feature, sync is a no-op and the

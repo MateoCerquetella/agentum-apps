@@ -128,15 +128,13 @@ pub(crate) fn on_phase(app: &AppHandle, status: &RecordingStatus) {
 fn close_all(app: &AppHandle) {
     remember(app);
     for label in [CARD, PILL] {
-        if let Some(window) = app.get_webview_window(label) {
-            let _ = window.close();
-        }
+        crate::windows::retire(app, label);
     }
 }
 
 /// The ✕ on the box: put the windows away for the rest of this take.
 #[tauri::command]
-pub fn live_window_close(app: AppHandle) {
+pub async fn live_window_close(app: AppHandle) {
     live().dismissed = true;
     close_all(&app);
 }

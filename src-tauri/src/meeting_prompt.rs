@@ -87,9 +87,9 @@ pub(crate) fn show(app: &AppHandle, ask: Ask, meeting_app: &str) {
                     if SHOWN.load(std::sync::atomic::Ordering::SeqCst) != generation {
                         return;
                     }
-                    if let Some(w) = app.get_webview_window(&shown) {
+                    if app.get_webview_window(&shown).is_some() {
                         crate::meeting::log(&app, "prompt unanswered, closed");
-                        let _ = w.close();
+                        close(&app);
                     }
                 });
             }
@@ -99,9 +99,7 @@ pub(crate) fn show(app: &AppHandle, ask: Ask, meeting_app: &str) {
 }
 
 pub(crate) fn close(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.close();
-    }
+    crate::windows::retire(app, LABEL);
 }
 
 /// A recording starting answers "record it?", and one ending answers "stop?".
@@ -115,8 +113,10 @@ pub(crate) fn on_phase(app: &AppHandle, phase: Phase) {
 }
 
 /// The prompt's main button: record the meeting into a new note, or stop.
+// Async so the click returns to the prompt's webview at once, before the
+// prompt is put away and the recording starts.
 #[tauri::command]
-pub fn meeting_prompt_answer(app: AppHandle, ask: Ask) {
+pub async fn meeting_prompt_answer(app: AppHandle, ask: Ask) {
     crate::meeting::log(&app, &format!("prompt answered: {ask:?}"));
     close(&app);
     match ask {
@@ -136,7 +136,7 @@ pub fn meeting_prompt_answer(app: AppHandle, ask: Ask) {
 
 /// Not now.
 #[tauri::command]
-pub fn meeting_prompt_dismiss(app: AppHandle) {
+pub async fn meeting_prompt_dismiss(app: AppHandle) {
     crate::meeting::log(&app, "prompt dismissed: Not now");
     close(&app);
 }
