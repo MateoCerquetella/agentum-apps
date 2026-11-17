@@ -36,18 +36,22 @@ pub fn named(speaker_id: &str) -> Option<&str> {
 /// How close a voice must be to a remembered one to take its name: the cosine
 /// similarity of their fingerprints. Calibrated on the user's recordings on
 /// 2026-11-16: their own mic voice on other days scored 0.86 to 0.98 with a
-/// minute or more of speech (0.74 from 9 s), while the two people on one call
-/// scored 0.58 and two different synthetic voices 0.58 to 0.62.
-pub const MATCH_THRESHOLD: f32 = 0.75;
+/// minute or more of speech (0.74 from 9 s). Over call audio people sound more
+/// alike: on a 4-person call on 2026-11-17, Berni's voice scored 0.90 against
+/// his remembered one and 0.86 on another call, while the two other people on
+/// the call scored 0.79 and 0.76, which 0.75 named Berni too. 0.82 sits
+/// between, and a name goes to one voice per stream at most (`match_voices`).
+pub const MATCH_THRESHOLD: f32 = 0.82;
 
 /// A voice with less speech than this is too thin a sample to name anyone by.
 pub const MIN_MATCH_SECONDS: f64 = 8.0;
 
-/// One line of a call is a thinner sample than a whole voice, so in the live
-/// box a line takes a remembered name from closer than that. Measured on the
-/// user's 66-minute call: at 0.6, 97% of the lines named Berni were Berni's,
-/// and 74% of Berni's lines were named; the rest stay "Call".
-pub const LIVE_MATCH_THRESHOLD: f32 = 0.6;
+/// One line of a call is a thinner sample than a whole voice, so its score
+/// spreads wider. Measured line by line on two calls (Berni's lines against
+/// three other people's): at 0.6, 68% of the other people's lines were named
+/// Berni; at 0.80, 2% were, and 38% of Berni's own lines were named. A wrong
+/// name is worse than "Call", so the box names only lines that close.
+pub const LIVE_MATCH_THRESHOLD: f32 = 0.80;
 
 /// Less speech than this in the turns a user named teaches nothing: from nine
 /// seconds a voice scored 0.74 against itself, below the threshold.
@@ -95,19 +99,29 @@ fn unit(v: &[f32]) -> Vec<f32> {
 /// same channel, with how close. Two voices may take one name: a diarizer that
 /// split a person in two is put back together.
 pub fn match_voices(found: &Voiceprints, known: &[db::Voice], channel: &str) -> HashMap<String, (String, f32)> {
-    found
+    // Every close-enough pairing, best first; then each voice takes at most
+    // one name and each name goes to at most one voice. One person is one
+    // voice in a stream, so a second voice close to Berni is someone else.
+    let mut pairs: Vec<(f32, &String, &db::Voice)> = found
         .iter()
         .filter(|(_, voice)| voice.seconds >= MIN_MATCH_SECONDS)
-        .filter_map(|(id, voice)| {
+        .flat_map(|(id, voice)| {
             known
                 .iter()
                 .filter(|k| k.channel == channel)
-                .map(|k| (k, cosine(&voice.embedding, &k.embedding)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .filter(|(_, similarity)| *similarity >= MATCH_THRESHOLD)
-                .map(|(k, similarity)| (id.clone(), (k.name.clone(), similarity)))
+                .map(move |k| (cosine(&voice.embedding, &k.embedding), id, k))
         })
-        .collect()
+        .filter(|(similarity, _, _)| *similarity >= MATCH_THRESHOLD)
+        .collect();
+    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut named: HashMap<String, (String, f32)> = HashMap::new();
+    for (similarity, id, k) in pairs {
+        if named.contains_key(id) || named.values().any(|(name, _)| name == &k.name) {
+            continue;
+        }
+        named.insert(id.clone(), (k.name.clone(), similarity));
+    }
+    named
 }
 
 /// The segments, with each matched voice's id swapped for its name.
@@ -412,12 +426,14 @@ mod tests {
             ("Speaker 1", &[0.9, 0.3, 0.1], 40.0),  // Ana at 0.94
             ("Speaker 2", &[0.6, 0.6, 0.5], 40.0),  // nobody: 0.61 at best
             ("Speaker 3", &[0.1, 0.95, 0.0], 4.0),  // Bo, but four seconds
-            ("Speaker 4", &[0.95, 0.0, 0.2], 30.0), // Ana again: one person split in two
+            ("Speaker 4", &[0.95, 0.0, 0.2], 30.0), // closer to Ana still, at 0.98
         ]);
         let names = match_voices(&voices, &memory, "sys");
         let mut got: Vec<(&str, &str)> = names.iter().map(|(id, (n, _))| (id.as_str(), n.as_str())).collect();
         got.sort();
-        assert_eq!(got, [("Speaker 1", "Ana"), ("Speaker 4", "Ana")]);
+        // Ana is one voice: the closest one. Over call audio a second person
+        // scored 0.79 against a remembered voice, so a runner-up is someone else.
+        assert_eq!(got, [("Speaker 4", "Ana")]);
     }
 
     #[test]
@@ -431,7 +447,8 @@ mod tests {
     #[test]
     fn a_live_line_takes_a_name_only_from_its_own_side_and_close_enough() {
         let memory = [known("Ana", &[1.0, 0.0, 0.0])];
-        assert_eq!(live_match(&[0.8, 0.6, 0.0], &memory, "sys").as_deref(), Some("Ana"), "0.8");
+        assert_eq!(live_match(&[0.9, 0.43, 0.0], &memory, "sys").as_deref(), Some("Ana"), "0.9");
+        assert_eq!(live_match(&[0.75, 0.66, 0.0], &memory, "sys"), None, "0.75: another caller can score that");
         assert_eq!(live_match(&[0.5, 0.86, 0.0], &memory, "sys"), None, "0.5");
         assert_eq!(live_match(&[1.0, 0.0, 0.0], &memory, "mic"), None, "learned on the call side");
     }
