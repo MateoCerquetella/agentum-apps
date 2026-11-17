@@ -442,6 +442,10 @@ pub async fn transcribe_file_segments(
         let mut params = FullParams::new(preset.sampling());
         params.set_n_threads(whisper_threads());
         params.set_print_progress(false);
+        // Non-speech tokens (*, [, ♪ …) are how Whisper writes sound effects:
+        // "*Explosion*" 552 times in one meeting from keyboard noise. Without
+        // them it can't, and punctuation (. , ? ! ' -) is not among them.
+        params.set_suppress_nst(true);
         params.set_print_special(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
@@ -721,6 +725,10 @@ mod model_tests {
                 let mut params = FullParams::new(Preset::Quality.sampling());
                 params.set_n_threads(whisper_threads());
                 params.set_print_progress(false);
+        // Non-speech tokens (*, [, ♪ …) are how Whisper writes sound effects:
+        // "*Explosion*" 552 times in one meeting from keyboard noise. Without
+        // them it can't, and punctuation (. , ? ! ' -) is not among them.
+        params.set_suppress_nst(true);
                 params.set_print_realtime(false);
                 params.set_print_timestamps(false);
                 params.set_token_timestamps(true);

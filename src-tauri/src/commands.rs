@@ -7519,6 +7519,11 @@ async fn transcribe_chunk(
     // subtitle attribution ("Undertekster av Ai-Media", "Subtitles by Amara",
     // "Thanks for watching") at the end of real speech. Trim those tails.
     let text = strip_attribution_tail(&text);
+    // Sound-effect captions ("*Explosion*", "[Music]", "(laughs)") are noise
+    // described, not speech; local Whisper is told not to write them, a cloud
+    // provider may still.
+    let text = strip_sound_tags(&text);
+    let words = strip_sound_tag_words(words);
     let trimmed = text.trim().to_string();
     if trimmed.is_empty() {
         return Ok(());
@@ -7775,6 +7780,65 @@ fn sidecar_path(_app: &AppHandle) -> Result<PathBuf, String> {
     }
 
     Err("audio-capture sidecar not found".into())
+}
+
+/// A caption opening and closing on these, in one span of at most a few words,
+/// describes a sound rather than transcribing speech.
+const SOUND_TAG_PAIRS: [(char, char); 3] = [('*', '*'), ('[', ']'), ('(', ')')];
+/// Longest sound caption, in words. A parenthesis around more than this is
+/// someone's aside, which is speech.
+const SOUND_TAG_MAX_WORDS: usize = 3;
+
+/// The text without sound-effect captions: `*Explosion*`, `[Music]`,
+/// `(laughs)`, and music notes. Whitespace left behind is collapsed.
+fn strip_sound_tags(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut keep = vec![true; words.len()];
+    let mut i = 0;
+    while i < words.len() {
+        if let Some(span) = sound_tag_span(&words[i..], |w| w) {
+            keep[i..i + span].iter_mut().for_each(|k| *k = false);
+            i += span;
+        } else {
+            i += 1;
+        }
+    }
+    words
+        .iter()
+        .zip(keep)
+        .filter(|(w, k)| *k && !w.chars().all(|c| matches!(c, '♪' | '♫' | '♬' | '♩')))
+        .map(|(w, _)| *w)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The same captions taken out of the word timings, which carry them as words.
+fn strip_sound_tag_words(words: Vec<crate::stt::Word>) -> Vec<crate::stt::Word> {
+    let mut keep = vec![true; words.len()];
+    let mut i = 0;
+    while i < words.len() {
+        if let Some(span) = sound_tag_span(&words[i..], |w| w.text.trim()) {
+            keep[i..i + span].iter_mut().for_each(|k| *k = false);
+            i += span;
+        } else {
+            i += 1;
+        }
+    }
+    words.into_iter().zip(keep).filter(|(_, k)| *k).map(|(w, _)| w).collect()
+}
+
+/// How many words from the start of `words` make one sound caption, if they do.
+fn sound_tag_span<T>(words: &[T], text: impl Fn(&T) -> &str) -> Option<usize> {
+    let first = text(words.first()?);
+    let (open, close) = SOUND_TAG_PAIRS.into_iter().find(|(o, _)| first.starts_with(*o))?;
+    for (n, word) in words.iter().take(SOUND_TAG_MAX_WORDS).enumerate() {
+        let w = text(word).trim_end_matches(|c: char| matches!(c, '.' | ',' | '!' | '?' | ';' | ':'));
+        let body = if n == 0 { &w[open.len_utf8()..] } else { w };
+        if body.ends_with(close) && (n > 0 || body.len() > close.len_utf8()) {
+            return Some(n + 1);
+        }
+    }
+    None
 }
 
 // Whisper's training data contained millions of subtitle files, so it
@@ -10627,6 +10691,27 @@ mod diarize_tests {
 #[cfg(test)]
 mod repetition_tests {
     use super::*;
+
+    #[test]
+    fn sound_captions_are_not_speech() {
+        assert_eq!(
+            strip_sound_tags("*Explosion* Nice... *Explosion* Perfect... *Explosion*"),
+            "Nice... Perfect..."
+        );
+        assert_eq!(strip_sound_tags("[Music] ♪ okay (laughs) right *Loud sound*."), "okay right");
+        // An aside in parentheses is speech; a lone asterisk is not a caption.
+        assert_eq!(
+            strip_sound_tags("we ship (if the tests pass on Friday) then"),
+            "we ship (if the tests pass on Friday) then"
+        );
+        assert_eq!(strip_sound_tags("5 * 3 is fifteen"), "5 * 3 is fifteen");
+        let word = |t: &str| crate::stt::Word { text: t.into(), start_ms: 0, end_ms: 0 };
+        let kept: Vec<String> = strip_sound_tag_words(vec![word(" *Explosion*"), word(" Okay"), word(" *Loud"), word(" sound*"), word(" yes")])
+            .into_iter()
+            .map(|w| w.text)
+            .collect();
+        assert_eq!(kept, vec![" Okay", " yes"]);
+    }
 
     #[test]
     fn collapse_detects_long_phrase_loop() {
