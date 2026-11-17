@@ -9,14 +9,15 @@
    4.0:1), Apple's accessible variant is used for text and the system colour
    for fills. Both modes are native: light and dark are each AppKit's own.
 
-   The typeface is the system's own and nothing is bundled: SF Pro and SF
-   Mono on a Mac, and on Linux whatever the desktop is set to use, the way a
-   native app there would look.
+   The typeface is Apple's system font: SF Pro on a Mac, where it is real.
+   Off a Mac it is Inter, registered as "Eardrop System Sans" by
+   src/lib/systemFont.ts, since SF Pro can't ship with the app and a desktop
+   left to resolve the name substitutes anything (see that file).
    ========================================================================== */
 
 [data-palette="macos"] {
   /* --- shape: typeface ------------------------------------------------- */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", system-ui, sans-serif;
+  --font-sans: "Eardrop System Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", system-ui, sans-serif;
   --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 
   /* --- shape: type scale ----------------------------------------------- */

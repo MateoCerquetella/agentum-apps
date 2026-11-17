@@ -6,6 +6,7 @@ import { LiveWindow } from "./components/LiveWindow";
 import { MeetingPrompt } from "./components/MeetingPrompt";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { applyCachedPalette } from "./lib/palette";
+import { registerSystemSansStandIn } from "./lib/systemFont";
 // Every typeface a theme can ask for, self-hosted via @fontsource — no external
 // Google Fonts request, so the app renders offline and the CSP stays
 // font-src 'self'. A theme picks one through --font-sans / --font-code; the
@@ -34,6 +35,8 @@ import "./styles/globals.css";
 // and a first frame without `data-palette` renders as `warm` whatever the user
 // picked. See applyCachedPalette().
 applyCachedPalette();
+// Apple's system font for the macOS and Graphite themes, off a Mac.
+registerSystemSansStandIn();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

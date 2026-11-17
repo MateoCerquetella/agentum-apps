@@ -10,6 +10,7 @@
 // review, so scenarios from past reviews stay runnable as the harness moves on
 // to the next step.
 import ReactDOM from "react-dom/client";
+import { registerSystemSansStandIn } from "./lib/systemFont";
 import { MemoryRouter } from "react-router-dom";
 import { StrictMode, useState } from "react";
 import { mockIPC } from "@tauri-apps/api/mocks";
@@ -2090,6 +2091,8 @@ const onboardingCanvas = (node: React.ReactNode) => (
     {node}
   </div>
 );
+
+registerSystemSansStandIn();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <StrictMode>

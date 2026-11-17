@@ -14,13 +14,13 @@
      because they encode meaning, not brand.
 
    SF Pro is not bundled: it comes from the system stack on a Mac, and
-   elsewhere the platform's own sans stands in.
+   elsewhere Inter stands in as "Eardrop System Sans" (src/lib/systemFont.ts).
    DM Mono IS bundled, via @fontsource.
    ========================================================================== */
 
 [data-palette="graphite"] {
   /* --- shape: typeface ------------------------------------------------- */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Eardrop System Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", ui-sans-serif, system-ui, sans-serif;
   --font-code: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace; /* recipe */
 
   /* --- shape: type scale ----------------------------------------------- */

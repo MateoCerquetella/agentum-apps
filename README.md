@@ -45,8 +45,9 @@ Every theme has a light and a dark mode; Settings → General picks one, or
 follows the system.
 
 **macOS** looks like a native Mac app: Apple's own colours, the blue accent and
-the system's own font, SF Pro on a Mac and your desktop's font on Linux (the
-screenshots stand in Inter for SF Pro). Light and dark are each AppKit's own.
+Apple's system font. That is SF Pro on a Mac; elsewhere Eardrop draws Inter, the
+closest open face, since SF Pro may only ship on Apple's platforms. Light and
+dark are each AppKit's own.
 
 | macOS, light | macOS, dark |
 | --- | --- |
