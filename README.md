@@ -3,6 +3,8 @@
 Meeting notes that hear the call, know who said what, and never leave your
 computer. Eardrop runs on Linux and macOS.
 
+Created by **Mateo Cerquetella**.
+
 It records your microphone and the call's audio as two tracks and transcribes
 them on your own machine while you talk. After you stop, it works out who said
 what and writes the summary with your own local model.
@@ -39,8 +41,12 @@ Four themes in Settings → General. Wrayth is the default.
 | ![Warm, light](docs/screenshots/note-warm.png) | ![Wrayth, dark](docs/screenshots/note-wrayth.png) |
 | **Warm**: cream paper, Hanken Grotesk, gold accent | **Wrayth**: near-black circuit, red signal, Chakra Petch |
 
-**macOS** looks like a native Mac app: the system font, Apple's own colours and
-the blue accent. It has both a light and a dark mode, each AppKit's own.
+Every theme has a light and a dark mode; Settings → General picks one, or
+follows the system.
+
+**macOS** looks like a native Mac app: Apple's own colours, the blue accent and
+the system's own font, SF Pro on a Mac and your desktop's font on Linux (the
+screenshots stand in Inter for SF Pro). Light and dark are each AppKit's own.
 
 | macOS, light | macOS, dark |
 | --- | --- |
@@ -101,5 +107,5 @@ no usage counters.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The Wrayth theme is derived from Earshot's Wrayth
-"Circuit" profile.
+MIT. See [LICENSE](LICENSE). Eardrop is created by Mateo Cerquetella. The
+Wrayth theme is derived from Earshot's Wrayth "Circuit" profile.

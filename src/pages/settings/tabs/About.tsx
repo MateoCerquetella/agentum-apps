@@ -120,6 +120,9 @@ export function AboutTab() {
             menu bar.
           </p>
         </Row>
+        <Row label="Created by">
+          <div className="text-sm">Mateo Cerquetella</div>
+        </Row>
         <Row label="Source code">
           <button
             type="button"

@@ -9,16 +9,15 @@
    4.0:1), Apple's accessible variant is used for text and the system colour
    for fills. Both modes are native: light and dark are each AppKit's own.
 
-   SF Pro and SF Mono come from the system stack, so they are what a Mac
-   draws. Elsewhere the sans is Inter, bundled, the open face closest to SF
-   Pro: the platform's own sans can be anything (a Linux desktop may map
-   every sans to a monospace font).
+   The typeface is the system's own and nothing is bundled: SF Pro and SF
+   Mono on a Mac, and on Linux whatever the desktop is set to use, the way a
+   native app there would look.
    ========================================================================== */
 
 [data-palette="macos"] {
   /* --- shape: typeface ------------------------------------------------- */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-code: "SF Mono", ui-monospace, SFMono-Regular, Menlo, "JetBrains Mono", monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", system-ui, sans-serif;
+  --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 
   /* --- shape: type scale ----------------------------------------------- */
   --text-title-size: 22px;          /* a document title, as Notes sets it */

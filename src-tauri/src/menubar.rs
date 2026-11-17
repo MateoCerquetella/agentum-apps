@@ -157,6 +157,15 @@ pub(crate) fn tray_menu_state(phase: Phase) -> TrayMenuState {
 /// Pixel size of the generated tray glyph. tray-icon renders it at 18pt tall,
 /// so this is comfortably past 2× for a Retina menu bar.
 const ICON_PX: u32 = 44;
+/// The idle mark's colour. Black on macOS, where it is a template image the
+/// menu bar recolours to suit itself. Linux trays ignore templates and draw
+/// the pixels as they are, so there it is the app icon's red, which holds up
+/// on a dark bar and a light one; black vanished on a dark bar.
+#[cfg(target_os = "macos")]
+const IDLE_RGB: (u8, u8, u8) = (0, 0, 0);
+#[cfg(not(target_os = "macos"))]
+const IDLE_RGB: (u8, u8, u8) = (0xff, 0x45, 0x4f);
+
 /// Recording red. `--color-record`'s dark-mode value, which is the one that
 /// stays legible against a light *and* a dark menu bar.
 const RECORD_RGB: (u8, u8, u8) = (0xe5, 0x54, 0x4b);
@@ -317,7 +326,7 @@ fn in_pause_bars(ax: f32, ay: f32) -> bool {
 /// disc drawn as a template would come out flat black.
 fn icon_for(glyph: TrayGlyph) -> (Image<'static>, bool) {
     let rgba = match glyph {
-        TrayGlyph::Idle => mark_glyph_rgba(ICON_PX, (0, 0, 0)),
+        TrayGlyph::Idle => mark_glyph_rgba(ICON_PX, IDLE_RGB),
         TrayGlyph::Recording => disc_glyph_rgba(ICON_PX, in_stop_square),
         TrayGlyph::Paused => disc_glyph_rgba(ICON_PX, in_pause_bars),
     };

@@ -20,12 +20,6 @@ import "@fontsource/hanken-grotesk/600.css";
 import "@fontsource/hanken-grotesk/700.css";
 // DM Mono (`graphite`, commands only).
 import "@fontsource/dm-mono/400.css";
-// Inter (`macos` and `graphite` off a Mac): the open stand-in for SF Pro, for
-// systems with no Apple font, where the system stack can land anywhere.
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/500.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/inter/700.css";
 // Wrayth display + data faces, self-hosted like the rest.
 import "@fontsource/chakra-petch/400.css";
 import "@fontsource/chakra-petch/500.css";

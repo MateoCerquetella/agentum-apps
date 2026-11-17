@@ -6,9 +6,9 @@
    sharp corners, uppercase tracked labels, Chakra Petch for display and
    JetBrains Mono for numbers and code.
 
-   Wrayth is dark-native: every mode renders the same dark values, and the
-   picker labels it "dark". The three blocks are still declared because the
-   contract requires them; there is no light counterpart to drift from.
+   Wrayth is dark-native, and the picker labels it "dark". Its light mode is
+   a derived counterpart: the same red signal and sharp geometry on a pale
+   ground, the red and cyan deepened so they hold their contrast on white.
    ========================================================================== */
 
 [data-palette="wrayth"],
@@ -68,45 +68,45 @@
   --radius: 0px;
   --radius-card: 0px;
 
-  /* --- colour: dark (the design) ---------------------------------------- */
-  --color-canvas: #0b0d10;
-  --color-sidebar-bg: #080a0d;
-  --color-surface: #0f1318;
-  --color-surface-2: #0c0f13;
-  --color-surface-raised: #161b21;
-  --color-sidebar-active: #12171d;
+  /* --- colour: light (derived: Circuit in daylight) --------------------- */
+  --color-canvas: #f3f5f7;
+  --color-sidebar-bg: #eceff3;
+  --color-surface: #ffffff;
+  --color-surface-2: #f7f9fb;
+  --color-surface-raised: #e9edf1;
+  --color-sidebar-active: #e3e8ee;
 
-  --color-text-display: #e6edf3;
-  --color-text: #c9d1d9;
-  --color-text-muted: #7d8894;
-  --color-text-disabled: #56606b;
+  --color-text-display: #0b0d10;
+  --color-text: #252c34;
+  --color-text-muted: #5b6672;
+  --color-text-disabled: #9aa4ae;
 
-  --color-line: #1e252d;
-  --color-line-visible: #2a323c;
-  --color-card-border: #2a323c;
+  --color-line: #dde3e9;
+  --color-line-visible: #c8d0d8;
+  --color-card-border: #c8d0d8;
   --color-pill: transparent;
-  --color-pill-hover: rgba(230, 237, 243, 0.045);
-  --color-input-bg: #0c0f13;
+  --color-pill-hover: rgba(11, 13, 16, 0.05);
+  --color-input-bg: #ffffff;
   --color-shadow: transparent;
-  --color-icon: #7d8894;
+  --color-icon: #5b6672;
 
-  --color-accent: #ff3b45;
-  --color-accent-2: #ff6b73;
-  --color-accent-soft: rgba(255, 59, 69, 0.12);
-  --color-on-accent: #0b0d10;
-  --color-accent-text: #ff8a90;
+  --color-accent: #e0202c;            /* the signal red, deepened to hold on white */
+  --color-accent-2: #ff3b45;
+  --color-accent-soft: rgba(224, 32, 44, 0.1);
+  --color-on-accent: #ffffff;
+  --color-accent-text: #c4121e;       /* 5.6:1 on #ffffff */
 
-  --color-record: #ff3b45;
-  --color-danger: #ff5a63;
+  --color-record: #e0202c;
+  --color-danger: #c4121e;
 
-  --color-interactive: #4fc3c9;
-  --color-success: #7bd88f;
-  --color-warning: #e8e03a;
-  --color-warning-text: #e8e03a;
-  --color-speaker-4: #ff8a90;
+  --color-interactive: #0f7c83;       /* the data cyan, deepened */
+  --color-success: #2a8a43;
+  --color-warning: #8a7a00;
+  --color-warning-text: #6e6200;
+  --color-speaker-4: #c4121e;
 
-  --color-status-warning: #e8e03a;
-  --color-status-danger: #ff8a90;
+  --color-status-warning: #6e6200;
+  --color-status-danger: #a50f1a;
 
   --color-badge-bg: var(--color-surface);
   --color-badge-border: var(--color-line-visible);
@@ -117,7 +117,7 @@
   --color-ink-muted: var(--color-text-muted);
 
   --shadow-card: none;
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 /* --- colour: dark via system ------------------------------------------- */

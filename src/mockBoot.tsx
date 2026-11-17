@@ -63,10 +63,6 @@ import "@fontsource/hanken-grotesk/500.css";
 import "@fontsource/hanken-grotesk/600.css";
 import "@fontsource/hanken-grotesk/700.css";
 import "@fontsource/dm-mono/400.css";
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/500.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/inter/700.css";
 // Wrayth display + data faces, self-hosted like the rest.
 import "@fontsource/chakra-petch/400.css";
 import "@fontsource/chakra-petch/500.css";

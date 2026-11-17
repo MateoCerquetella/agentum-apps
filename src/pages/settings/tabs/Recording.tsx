@@ -17,6 +17,9 @@ export function RecordingSection({
   const keeping = s.keep_audio === "true";
   const manualTranscription = s.transcribe_manually === "true";
   const closeToTray = s.close_to_tray === "true";
+  // Linux has a tray where macOS has a menu bar, and no Dock icon to drop.
+  const linux = navigator.userAgent.includes("Linux");
+  const bar = linux ? "tray" : "menu bar";
   const keepAwake = s.keep_awake !== "false";
   const autoRecord = s.auto_record_meetings === "true";
   const liveActionItems = s.live_action_items !== "false";
@@ -113,25 +116,31 @@ export function RecordingSection({
         />
       </Section>
 
-      <Section title="Menu bar">
+      <Section title={linux ? "Tray" : "Menu bar"}>
         <Row
           label="Open at login"
-          description="Eardrop starts in the menu bar when you log in, without opening its window. If you added Eardrop to Login Items in System Settings, remove it there."
+          description={
+            linux
+              ? "Eardrop starts in the tray when you log in, without opening its window."
+              : "Eardrop starts in the menu bar when you log in, without opening its window. If you added Eardrop to Login Items in System Settings, remove it there."
+          }
           control={<LaunchAtLoginField />}
         />
         <Row
-          label="Keep running in the menu bar"
+          label={`Keep running in the ${bar}`}
           // Off by default, so closing the window still quits until the user
           // opts in — and the copy states which of the two regimes is in force
           // rather than describing the switch.
           description={
             closeToTray
-              ? "Closing the window hides Eardrop in the menu bar and drops its Dock icon. Quit from the menu-bar icon."
-              : "Closing the window quits Eardrop. The menu-bar icon is still there while it runs."
+              ? linux
+                ? "Closing the window hides Eardrop in the tray. Click the tray icon to bring it back; quit from its menu."
+                : "Closing the window hides Eardrop in the menu bar and drops its Dock icon. Quit from the menu-bar icon."
+              : `Closing the window quits Eardrop. The ${bar} icon is still there while it runs.`
           }
           control={
             <Toggle
-              label="Keep running in the menu bar"
+              label={`Keep running in the ${bar}`}
               checked={closeToTray}
               onChange={(on) => update("close_to_tray", on ? "true" : "false")}
             />
