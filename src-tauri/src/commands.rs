@@ -714,7 +714,14 @@ async fn rediarize_apply_to_chunks(
             );
             let (kept_mic, echo_report) = echo.check(&mic_segments);
             let mic_segments_for_dump = mic_segments;
-            let mic_segments = collapse_mic_voices(kept_mic, &mic_prints);
+            // Only a call with a remote side can tell us the mic is one person.
+            // A sys pass that failed says nothing, and collapsing a room's
+            // voices on that silence would be worse than leaving them split.
+            let mic_segments = if sys_segments.is_empty() {
+                kept_mic
+            } else {
+                collapse_mic_voices(kept_mic, &mic_prints)
+            };
             let sys_segments_for_dump = sys_segments.clone();
             let labels = build_hybrid_labels(&chunks, &mic_segments, &sys_segments);
             let sys_fallback = format!("Speaker {}", labels.next_free);
@@ -5034,7 +5041,11 @@ async fn diarize_and_apply(
             }
             let (kept_mic, echo_report) = echo.check(&mic_segments);
             write_diagnostics_timed(&app, &note_id, engine, "hybrid", &mic_segments, &sys_segments, &chunks, &thresholds, clock, echo_report.as_ref()).await;
-            let mic_segments = collapse_mic_voices(kept_mic, &mic_prints);
+            let mic_segments = if sys_segments.is_empty() {
+                kept_mic
+            } else {
+                collapse_mic_voices(kept_mic, &mic_prints)
+            };
             let labels = build_hybrid_labels(&chunks, &mic_segments, &sys_segments);
             // A stream whose diarize produced nothing still needs a distinct
             // label. A `None` label makes `build_labelled_transcript` glue the
@@ -6526,7 +6537,13 @@ async fn unify_apply(
         mic_offsets.as_deref().unwrap_or_default(),
         &mic_segments,
     );
-    let mic_segments = collapse_mic_voices(mic_segments, &mic_prints);
+    // In-person notes have no remote side: the mic is the room, so its voices
+    // must stay apart. Only a two-stream call can be one person at the mic.
+    let mic_segments = if sys_paths.is_empty() {
+        mic_segments
+    } else {
+        collapse_mic_voices(mic_segments, &mic_prints)
+    };
     if !sys_paths.is_empty() {
         unify_steps.begin();
     }
