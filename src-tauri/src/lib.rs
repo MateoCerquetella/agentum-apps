@@ -272,8 +272,9 @@ where
             tauri::async_runtime::spawn(voices::backfill(app.handle().clone()));
             // Decoded copies of kept audio a reader left when the app stopped.
             kept_audio::remove_stale_copies();
-            // Takes whose post-stop chain the last run never finished get
-            // listed again, so Re-diarize can finish them.
+            // Takes whose post-stop chain the last run never finished (the app
+            // quit during stop) are adopted back into the manifest. The scan
+            // below then labels them with every other unlabelled take.
             if let Ok(dir) = app.path().app_data_dir() {
                 if let Ok(notes) = std::fs::read_dir(sessions::recordings_root(&dir)) {
                     for note in notes.flatten().filter(|n| n.path().is_dir()) {
@@ -283,6 +284,47 @@ where
                     }
                 }
             }
+            // A take can already be in the manifest and still have no labels:
+            // it was adopted by a build that only listed it, or its stop chain
+            // died after transcription but before diarization. One pass over
+            // the whole library, serialised: a diarize run is CPU-heavy and
+            // starting one per note at launch would fight itself. Once per take
+            // (`.labels-attempted`), so a failure does not repeat every launch.
+            if let Ok(dir) = app.path().app_data_dir() {
+                if let Ok(notes) = std::fs::read_dir(sessions::recordings_root(&dir)) {
+                    let mut pending: Vec<String> = Vec::new();
+                    for note in notes.flatten().filter(|n| n.path().is_dir()) {
+                        let recs = note.path();
+                        let note_id = note.file_name().to_string_lossy().to_string();
+                        for (entry, _) in sessions::resolve_sessions(&recs) {
+                            let take = recs.join(&entry.id);
+                            if take.join("timeline.jsonl").exists()
+                                || !take.join("chunks.json").exists()
+                                || take.join(".labels-attempted").exists()
+                            {
+                                continue;
+                            }
+                            if std::fs::write(take.join(".labels-attempted"), b"").is_ok()
+                                && !pending.contains(&note_id)
+                            {
+                                pending.push(note_id.clone());
+                            }
+                        }
+                    }
+                    if !pending.is_empty() {
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            for id in pending {
+                                match commands::rediarize_note(handle.clone(), id.clone()).await {
+                                    Ok(()) => eprintln!("sessions: labelled unlabelled take of {id}"),
+                                    Err(e) => eprintln!("sessions: could not label take of {id}: {e}"),
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+
             // One-shot migration of the legacy single-custom-prompt setting
             // into the summary_prompts table. Same flag-guarded shape as the
             // migration above.

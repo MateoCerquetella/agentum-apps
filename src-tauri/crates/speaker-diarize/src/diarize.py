@@ -52,6 +52,12 @@ THRESHOLD_OFFSET = 0.15
 # sherpa-onnx runs on one thread unless told otherwise; an hour of meeting took
 # six minutes a stream that way.
 THREADS = max(1, min(8, (os.cpu_count() or 2) // 2))
+# sherpa-onnx's offline diarizer holds the whole stream's segmentation state and
+# embeddings in memory: a 68-minute call peaked at 7.8 GB and was OOM-killed
+# mid-pass, which left the take unlabelled. Ten-minute windows bound the peak;
+# the turns are embedded and clustered globally afterwards, so a voice keeps one
+# label across window boundaries.
+WINDOW_SECONDS = 600
 
 
 def find_turns(audio: np.ndarray, base: str) -> list[tuple[float, float]]:
@@ -73,6 +79,25 @@ def find_turns(audio: np.ndarray, base: str) -> list[tuple[float, float]]:
         raise RuntimeError("invalid diarization model configuration")
     result = sherpa_onnx.OfflineSpeakerDiarization(config).process(audio)
     return [(float(t.start), float(t.end)) for t in result.sort_by_start_time()]
+
+
+def find_turns_windowed(audio: np.ndarray, base: str) -> list[tuple[float, float]]:
+    """`find_turns` over WINDOW_SECONDS slices, with times in whole-stream
+    coordinates. Segmentation is per window; clustering happens once over every
+    turn afterwards, so labels stay consistent. The window edges cut a turn now
+    and then, which costs one short turn in ten minutes rather than the memory
+    of the whole call."""
+    total = len(audio) / RATE
+    if total <= WINDOW_SECONDS:
+        return find_turns(audio, base)
+    turns: list[tuple[float, float]] = []
+    start = 0.0
+    while start < total:
+        end = min(start + WINDOW_SECONDS, total)
+        piece = audio[int(start * RATE) : int(end * RATE)]
+        turns.extend((s + start, e + start) for s, e in find_turns(piece, base))
+        start = end
+    return turns
 
 
 def embed(audio: np.ndarray, turns: list[tuple[float, float]], base: str) -> np.ndarray:
@@ -185,7 +210,7 @@ def main() -> int:
         print(json.dumps(fingerprint(spans, embed(audio, spans, args.base)) if spans else None))
         return 0
 
-    turns = find_turns(audio, args.base)
+    turns = find_turns_windowed(audio, args.base)
     embeddings = embed(audio, turns, args.base) if turns else np.zeros((0, 0))
     labels = label_turns(turns, embeddings, args.threshold + THRESHOLD_OFFSET, args.num_speakers) if turns else []
     if args.voices_out:

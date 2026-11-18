@@ -43,6 +43,35 @@ pub fn named(speaker_id: &str) -> Option<&str> {
 /// between, and a name goes to one voice per stream at most (`match_voices`).
 pub const MATCH_THRESHOLD: f32 = 0.82;
 
+/// A single microphone is usually one person, but a diarizer can split that
+/// one voice in two when a call changes its tone, language, or distance from
+/// the mic. On a 68-minute call the mic's two clusters scored 0.90, 0.80 and
+/// 0.72 against each other while the remote side's two voices scored 0.80 —
+/// different people over a call sit lower than that. When every kept mic
+/// voice is at least this close, the stream is one person and takes `You`.
+/// A room with two people stays separate: their centroids sit well below this.
+pub const MIC_ONE_VOICE_SIMILARITY: f32 = 0.70;
+
+/// The lowest pairwise similarity between the mic's kept voices, when there is
+/// more than one, and only if every voice has a fingerprint. `None` means the
+/// stream is already one voice or the sidecar gave nothing to compare.
+pub fn mic_voice_similarity(segments: &[crate::diarize::Segment], prints: &crate::diarize::Voiceprints) -> Option<f32> {
+    let ids: std::collections::BTreeSet<&str> = segments.iter().map(|s| s.speaker_id.as_str()).collect();
+    if ids.len() < 2 {
+        return None;
+    }
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let mut lowest = 1.0_f32;
+    for (i, a) in ids.iter().enumerate() {
+        for b in &ids[i + 1..] {
+            let pa = prints.get(*a)?;
+            let pb = prints.get(*b)?;
+            lowest = lowest.min(cosine(&pa.embedding, &pb.embedding));
+        }
+    }
+    Some(lowest)
+}
+
 /// A voice with less speech than this is too thin a sample to name anyone by.
 pub const MIN_MATCH_SECONDS: f64 = 8.0;
 
@@ -182,7 +211,9 @@ pub async fn name_live_line(app: AppHandle, note_id: String, source: ChunkSource
 }
 
 /// Names the voices of one diarize pass that the user has taught Eardrop.
-pub fn name_known_voices(app: &AppHandle, segments: Vec<Segment>, found: &Voiceprints, source: ChunkSource) -> Vec<Segment> {
+/// The fingerprints are renamed alongside the segments, so a caller that
+/// compares voices after naming (the mic one-person check) still finds them.
+pub fn name_known_voices(app: &AppHandle, segments: Vec<Segment>, found: &mut Voiceprints, source: ChunkSource) -> Vec<Segment> {
     if found.is_empty() {
         return segments;
     }
@@ -197,6 +228,9 @@ pub fn name_known_voices(app: &AppHandle, segments: Vec<Segment>, found: &Voicep
     let names = match_voices(found, &known, channel(source));
     for (id, (name, similarity)) in &names {
         eprintln!("voices: {id} is {name} ({similarity:.2})");
+        if let Some(print) = found.remove(id) {
+            found.insert(format!("{MARK}{name}"), print);
+        }
     }
     apply_names(segments, &names)
 }
@@ -497,6 +531,56 @@ mod tests {
         let takes = [take(&[(0, 200_000)], &[(0, 12_000)]), take(&[(0, 60_000)], &[(0, 10_000)])];
         assert_eq!(dominant_source(&takes).as_deref(), Some("sys"));
         assert_eq!(dominant_source(&[]), None);
+    }
+
+    #[test]
+    fn one_mic_split_into_two_close_voices_reads_as_one_person() {
+        use crate::diarize::Voiceprint;
+        let seg = |id: &str, start: u64, end: u64| Segment { start_ms: start, end_ms: end, speaker_id: id.to_string() };
+        let print = |embedding: [f32; 2], seconds: f64| Voiceprint { embedding: embedding.to_vec(), seconds };
+        let segments = vec![seg("Speaker 1", 0, 60_000), seg("Speaker 2", 60_000, 80_000)];
+        // 0.9 and 0.435 is a cosine of about 0.9 — the same person, split.
+        let prints: Voiceprints = [
+            ("Speaker 1".to_string(), print([1.0, 0.0], 60.0)),
+            ("Speaker 2".to_string(), print([0.9, 0.435], 20.0)),
+        ]
+        .into_iter()
+        .collect();
+        let similarity = mic_voice_similarity(&segments, &prints).expect("two voices");
+        assert!(similarity > MIC_ONE_VOICE_SIMILARITY, "{similarity}");
+    }
+
+    #[test]
+    fn two_people_on_one_mic_stay_apart() {
+        use crate::diarize::Voiceprint;
+        let segments = vec![
+            Segment { start_ms: 0, end_ms: 60_000, speaker_id: "Speaker 1".to_string() },
+            Segment { start_ms: 60_000, end_ms: 80_000, speaker_id: "Speaker 2".to_string() },
+        ];
+        let prints: Voiceprints = [
+            ("Speaker 1".to_string(), Voiceprint { embedding: vec![1.0, 0.0], seconds: 60.0 }),
+            ("Speaker 2".to_string(), Voiceprint { embedding: vec![0.0, 1.0], seconds: 20.0 }),
+        ]
+        .into_iter()
+        .collect();
+        let similarity = mic_voice_similarity(&segments, &prints).expect("two voices");
+        assert!(similarity < MIC_ONE_VOICE_SIMILARITY, "{similarity}");
+    }
+
+    #[test]
+    fn a_missing_fingerprint_never_collapses_the_mic() {
+        use crate::diarize::Voiceprint;
+        let segments = vec![
+            Segment { start_ms: 0, end_ms: 60_000, speaker_id: "Speaker 1".to_string() },
+            Segment { start_ms: 60_000, end_ms: 80_000, speaker_id: "Speaker 2".to_string() },
+        ];
+        let prints: Voiceprints = [(
+            "Speaker 1".to_string(),
+            Voiceprint { embedding: vec![1.0, 0.0], seconds: 60.0 },
+        )]
+        .into_iter()
+        .collect();
+        assert_eq!(mic_voice_similarity(&segments, &prints), None);
     }
 
     #[test]

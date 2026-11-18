@@ -657,25 +657,25 @@ async fn rediarize_apply_to_chunks(
             let streams: Vec<bool> = if side_by_side { vec![true] } else { vec![sys_wav.is_some(), mic_wav.is_some()] };
             let mut diarize_steps = StreamSteps::new(&app, progress, Step::Diarizing, &streams);
             let sys_speaker_hint = hybrid_sys_hint(expected_speakers, &chunks);
-            let (sys_segments, mic_segments) = if let (true, Some(sys_path), Some(mic_path)) =
+            let (sys_segments, mic_segments, mic_prints) = if let (true, Some(sys_path), Some(mic_path)) =
                 (side_by_side, sys_wav.as_ref(), mic_wav.as_ref())
             {
                 diarize_steps.begin();
                 let (mut sys_engine, mut mic_engine) = (engine, engine);
                 let (sys, mic) = tokio::join!(
                     diarize_and_maybe_clean(&app, &note_id, sys_path, sys_speaker_hint, &mut sys_engine, thresholds, ChunkSource::Sys),
-                    diarize_and_maybe_clean(&app, &note_id, echo.mic_input(mic_path), None, &mut mic_engine, thresholds, ChunkSource::Mic),
+                    diarize_and_maybe_clean_with_prints(&app, &note_id, echo.mic_input(mic_path), None, &mut mic_engine, thresholds, ChunkSource::Mic),
                 );
                 engine = if sys_engine != engine { sys_engine } else { mic_engine };
                 let sys = sys.unwrap_or_else(|e| {
                     eprintln!("rediarize: sys diarize failed ({e}), sys falls back to one label");
                     Vec::new()
                 });
-                let mic = mic.unwrap_or_else(|e| {
+                let (mic, prints) = mic.unwrap_or_else(|e| {
                     eprintln!("rediarize: mic diarize failed ({e}), mic falls back to You");
-                    Vec::new()
+                    (Vec::new(), diarize::Voiceprints::new())
                 });
-                (sys, mic)
+                (sys, mic, prints)
             } else {
             let sys_segments = if let Some(p) = sys_wav.as_ref() {
                 diarize_steps.begin();
@@ -693,19 +693,19 @@ async fn rediarize_apply_to_chunks(
                 "rediarize hybrid: sys hint {sys_speaker_hint:?} → {} sys voice(s); mic hint {mic_speaker_hint:?}",
                 distinct_speaker_count(&sys_segments)
             );
-            let mic_segments = if let Some(p) = mic_wav.as_ref() {
+            let (mic_segments, mic_prints) = if let Some(p) = mic_wav.as_ref() {
                 diarize_steps.begin();
-                diarize_and_maybe_clean(&app, &note_id, echo.mic_input(p), mic_speaker_hint, &mut engine, thresholds, ChunkSource::Mic)
+                diarize_and_maybe_clean_with_prints(&app, &note_id, echo.mic_input(p), mic_speaker_hint, &mut engine, thresholds, ChunkSource::Mic)
                     .await
                     .unwrap_or_else(|e| {
                         eprintln!("rediarize: mic diarize failed ({e}), mic falls back to You");
-                        Vec::new()
+                        (Vec::new(), diarize::Voiceprints::new())
                     })
             } else {
                 eprintln!("rediarize hybrid: no saved mic.wav, mic falls back to You");
-                Vec::new()
+                (Vec::new(), diarize::Voiceprints::new())
             };
-            (sys_segments, mic_segments)
+            (sys_segments, mic_segments, mic_prints)
             };
             echo.release_cancelled_mic();
             eprintln!(
@@ -714,7 +714,7 @@ async fn rediarize_apply_to_chunks(
             );
             let (kept_mic, echo_report) = echo.check(&mic_segments);
             let mic_segments_for_dump = mic_segments;
-            let mic_segments = kept_mic;
+            let mic_segments = collapse_mic_voices(kept_mic, &mic_prints);
             let sys_segments_for_dump = sys_segments.clone();
             let labels = build_hybrid_labels(&chunks, &mic_segments, &sys_segments);
             let sys_fallback = format!("Speaker {}", labels.next_free);
@@ -1769,7 +1769,26 @@ async fn diarize_and_maybe_clean(
     // named on the same side of the call (voices.rs).
     source: ChunkSource,
 ) -> anyhow::Result<Vec<diarize::Segment>> {
-    let (raw, voiceprints) = match diarize::diarize_file(app, audio_path, num_speakers, *engine, thresholds).await {
+    Ok(diarize_and_maybe_clean_with_prints(app, note_id, audio_path, num_speakers, engine, thresholds, source)
+        .await?
+        .0)
+}
+
+/// The same pass, keeping each voice's fingerprint so the caller can tell
+/// whether the mic was split into one person's voices (see
+/// [`voices::mic_voice_similarity`]).
+async fn diarize_and_maybe_clean_with_prints(
+    app: &AppHandle,
+    note_id: &str,
+    audio_path: &std::path::Path,
+    num_speakers: Option<i64>,
+    engine: &mut diarize::Engine,
+    thresholds: diarize::Thresholds,
+    // Which stream this is: a voice is only matched against voices the user
+    // named on the same side of the call (voices.rs).
+    source: ChunkSource,
+) -> anyhow::Result<(Vec<diarize::Segment>, diarize::Voiceprints)> {
+    let (raw, mut voiceprints) = match diarize::diarize_file(app, audio_path, num_speakers, *engine, thresholds).await {
         Ok(raw) => raw,
         Err(e) => {
             let failed = *engine;
@@ -1804,9 +1823,9 @@ async fn diarize_and_maybe_clean(
         }
     };
     // People the user has named in other notes keep their names (voices.rs).
-    let raw = crate::voices::name_known_voices(app, raw, &voiceprints, source);
+    let raw = crate::voices::name_known_voices(app, raw, &mut voiceprints, source);
     if !should_clean_diarize_segments(app) {
-        return Ok(raw);
+        return Ok((raw, voiceprints));
     }
     let raw_count = raw.len();
     let cleaned = diarize::clean_segments(raw);
@@ -1814,7 +1833,40 @@ async fn diarize_and_maybe_clean(
         "diarize_clean: {raw_count} segments → {} after cleaning",
         cleaned.len()
     );
-    Ok(cleaned)
+    Ok((cleaned, voiceprints))
+}
+
+/// Put a mic that the diarizer split into one person's voices back together.
+/// The echo check runs first: it drops a remote voice heard through the
+/// speakers, and collapsing before it would hide that voice inside the user's
+/// own. A real room with two people stays separate because their voices are
+/// farther apart than [`voices::MIC_ONE_VOICE_SIMILARITY`].
+fn collapse_mic_voices(
+    segments: Vec<diarize::Segment>,
+    prints: &diarize::Voiceprints,
+) -> Vec<diarize::Segment> {
+    let Some(similarity) = crate::voices::mic_voice_similarity(&segments, prints) else {
+        return segments;
+    };
+    if similarity < crate::voices::MIC_ONE_VOICE_SIMILARITY {
+        return segments;
+    }
+    // A remembered name on this side is the user; keep that id so the name
+    // survives the collapse.
+    let target = segments
+        .iter()
+        .find(|s| crate::voices::named(&s.speaker_id).is_some())
+        .or_else(|| segments.first())
+        .map(|s| s.speaker_id.clone());
+    let Some(target) = target else { return segments };
+    eprintln!("diarize: mic voices are one person ({similarity:.2}), collapsing to {target}");
+    segments
+        .into_iter()
+        .map(|mut s| {
+            s.speaker_id = target.clone();
+            s
+        })
+        .collect()
 }
 
 /// Serialize a sequence of `LabelledPiece`s for the diagnostic dump.
@@ -2005,6 +2057,30 @@ async fn timed_diarize(
 ) -> anyhow::Result<Vec<diarize::Segment>> {
     let t = std::time::Instant::now();
     let out = diarize_and_maybe_clean(app, note_id, wav, num_speakers, engine, thresholds, source).await;
+    record_timing(clock, |x| {
+        let ms = ms_since(t);
+        match source {
+            ChunkSource::Mic => x.diarize_mic_ms = Some(ms),
+            ChunkSource::Sys => x.diarize_sys_ms = Some(ms),
+        }
+    });
+    out
+}
+
+/// [`timed_diarize`], keeping the fingerprints so the hybrid branch can put a
+/// mic that was split into one person's voices back together.
+async fn timed_diarize_with_prints(
+    app: &AppHandle,
+    note_id: &str,
+    wav: &std::path::Path,
+    num_speakers: Option<i64>,
+    engine: &mut diarize::Engine,
+    thresholds: diarize::Thresholds,
+    clock: Option<&StopClock>,
+    source: ChunkSource,
+) -> anyhow::Result<(Vec<diarize::Segment>, diarize::Voiceprints)> {
+    let t = std::time::Instant::now();
+    let out = diarize_and_maybe_clean_with_prints(app, note_id, wav, num_speakers, engine, thresholds, source).await;
     record_timing(clock, |x| {
         let ms = ms_since(t);
         match source {
@@ -4880,14 +4956,14 @@ async fn diarize_and_apply(
             let streams: Vec<bool> = if side_by_side { vec![true] } else { vec![sys_wav.is_some(), mic_wav.is_some()] };
             let mut diarize_steps = StreamSteps::new(&app, progress, Step::Diarizing, &streams);
             let sys_speaker_hint = hybrid_sys_hint(expected_speakers, &chunks);
-            let (sys_segments, mic_segments) = if let (true, Some(sys_path), Some(mic_path)) =
+            let (sys_segments, mic_segments, mic_prints) = if let (true, Some(sys_path), Some(mic_path)) =
                 (side_by_side, sys_wav.clone(), mic_wav.clone())
             {
                 diarize_steps.begin();
                 let (mut sys_engine, mut mic_engine) = (engine, engine);
                 let (sys, mic) = tokio::join!(
                     timed_diarize(&app, &note_id, &sys_path, sys_speaker_hint, &mut sys_engine, thresholds, clock, ChunkSource::Sys),
-                    timed_diarize(&app, &note_id, echo.mic_input(&mic_path), None, &mut mic_engine, thresholds, clock, ChunkSource::Mic),
+                    timed_diarize_with_prints(&app, &note_id, echo.mic_input(&mic_path), None, &mut mic_engine, thresholds, clock, ChunkSource::Mic),
                 );
                 engine = if sys_engine != engine { sys_engine } else { mic_engine };
                 let sys = sys.unwrap_or_else(|e| {
@@ -4899,11 +4975,11 @@ async fn diarize_and_apply(
                     );
                     Vec::new()
                 });
-                let mic = mic.unwrap_or_else(|e| {
+                let (mic, prints) = mic.unwrap_or_else(|e| {
                     eprintln!("diarize: hybrid mic diarize failed ({e}), mic falls back to You");
-                    Vec::new()
+                    (Vec::new(), diarize::Voiceprints::new())
                 });
-                (sys, mic)
+                (sys, mic, prints)
             } else {
             let sys_segments = match sys_wav.clone() {
                 None => {
@@ -4931,22 +5007,22 @@ async fn diarize_and_apply(
                 }
             };
             let mic_speaker_hint = mic_hint_after_sys(expected_speakers, &sys_segments);
-            let mic_segments = match mic_wav.clone() {
+            let (mic_segments, mic_prints) = match mic_wav.clone() {
                 None => {
                     eprintln!("diarize: hybrid but mic_full.wav missing, mic falls back to You");
-                    Vec::new()
+                    (Vec::new(), diarize::Voiceprints::new())
                 }
                 Some(wav) => {
                     diarize_steps.begin();
-                    timed_diarize(&app, &note_id, echo.mic_input(&wav), mic_speaker_hint, &mut engine, thresholds, clock, ChunkSource::Mic)
+                    timed_diarize_with_prints(&app, &note_id, echo.mic_input(&wav), mic_speaker_hint, &mut engine, thresholds, clock, ChunkSource::Mic)
                         .await
                         .unwrap_or_else(|e| {
                             eprintln!("diarize: hybrid mic diarize failed ({e}), mic falls back to You");
-                            Vec::new()
+                            (Vec::new(), diarize::Voiceprints::new())
                         })
                 }
             };
-            (sys_segments, mic_segments)
+            (sys_segments, mic_segments, mic_prints)
             };
             echo.release_cancelled_mic();
             if mic_segments.is_empty() && sys_segments.is_empty() {
@@ -4958,7 +5034,7 @@ async fn diarize_and_apply(
             }
             let (kept_mic, echo_report) = echo.check(&mic_segments);
             write_diagnostics_timed(&app, &note_id, engine, "hybrid", &mic_segments, &sys_segments, &chunks, &thresholds, clock, echo_report.as_ref()).await;
-            let mic_segments = kept_mic;
+            let mic_segments = collapse_mic_voices(kept_mic, &mic_prints);
             let labels = build_hybrid_labels(&chunks, &mic_segments, &sys_segments);
             // A stream whose diarize produced nothing still needs a distinct
             // label. A `None` label makes `build_labelled_transcript` glue the
@@ -5411,6 +5487,11 @@ struct LabelledPiece {
     label: Option<String>,
     text: String,
     words: Vec<crate::recording::ChunkWord>,
+    /// The stream the words were heard on. The bridge rules below only ever
+    /// borrow a label from the same stream: a short remote line sitting
+    /// between two of the user's own must not become `You` just because of
+    /// where it landed in the merged timeline.
+    source: ChunkSource,
 }
 
 /// Wrap a chunk's full text + words as a single labelled piece. Used by
@@ -5421,6 +5502,7 @@ fn single_piece(c: &ChunkRecord, label: Option<String>) -> Vec<LabelledPiece> {
         label,
         text: c.text.clone(),
         words: c.words.clone(),
+        source: c.source,
     }]
 }
 
@@ -5488,6 +5570,7 @@ fn split_by_labels(
                     label,
                     text: word.text.clone(),
                     words: vec![word.clone()],
+                    source: c.source,
                 });
             }
         }
@@ -6428,9 +6511,9 @@ async fn unify_apply(
     } else {
         None
     };
-    let mic_segments = match &mic_offsets {
-        Some(_) => diarize_and_maybe_clean(app, note_id, &mic_concat, mic_hint, &mut engine, thresholds, ChunkSource::Mic).await?,
-        None => Vec::new(),
+    let (mic_segments, mic_prints) = match &mic_offsets {
+        Some(_) => diarize_and_maybe_clean_with_prints(app, note_id, &mic_concat, mic_hint, &mut engine, thresholds, ChunkSource::Mic).await?,
+        None => (Vec::new(), diarize::Voiceprints::new()),
     };
     if mic_offsets.is_some() && mic_segments.is_empty() {
         anyhow::bail!("diarize returned no segments for the combined mic stream");
@@ -6443,6 +6526,7 @@ async fn unify_apply(
         mic_offsets.as_deref().unwrap_or_default(),
         &mic_segments,
     );
+    let mic_segments = collapse_mic_voices(mic_segments, &mic_prints);
     if !sys_paths.is_empty() {
         unify_steps.begin();
     }
@@ -6730,12 +6814,15 @@ fn bridge_short_interjections(pieces: &mut [LabelledPiece]) {
         if span_ms > BRIDGE_MAX_DURATION_MS {
             continue;
         }
+        let source = pieces[i].source;
         let prev_label = pieces[..i]
             .iter()
             .rev()
+            .filter(|p| p.source == source)
             .find_map(|p| p.label.clone());
         let next_label = pieces[i + 1..]
             .iter()
+            .filter(|p| p.source == source)
             .find_map(|p| p.label.clone());
         let (Some(prev), Some(next)) = (prev_label, next_label) else {
             continue;
@@ -6836,22 +6923,23 @@ fn absorb_text_continuation_chains(pieces: &mut [LabelledPiece]) {
         let mut end = i;
         while end + 1 < pieces.len()
             && end - i + 1 < CONTINUATION_CHAIN_MAX_LEN
+            && pieces[end].source == pieces[end + 1].source
             && !piece_ends_terminator(&pieces[end].text)
             && piece_starts_continuation(&pieces[end + 1].text)
         {
             end += 1;
         }
         if end > i {
-            let pre_label = if i > 0 {
-                pieces[i - 1].label.clone()
-            } else {
-                None
-            };
-            let post_label = if end + 1 < pieces.len() {
-                pieces[end + 1].label.clone()
-            } else {
-                None
-            };
+            let source = pieces[i].source;
+            let pre_label = pieces[..i]
+                .iter()
+                .rev()
+                .filter(|p| p.source == source)
+                .find_map(|p| p.label.clone());
+            let post_label = pieces[end + 1..]
+                .iter()
+                .filter(|p| p.source == source)
+                .find_map(|p| p.label.clone());
             let mut word_count_by_label: std::collections::HashMap<String, usize> =
                 std::collections::HashMap::new();
             for k in i..=end {
@@ -8834,6 +8922,7 @@ mod diarize_tests {
             label: label.map(str::to_string),
             text: text.to_string(),
             words: word_vec,
+            source: ChunkSource::Mic,
         }
     }
 
@@ -8862,7 +8951,37 @@ mod diarize_tests {
             label: label.map(str::to_string),
             text: text.to_string(),
             words: word_vec,
+            source: ChunkSource::Mic,
         }
+    }
+
+    #[test]
+    fn a_short_remote_line_between_two_user_lines_stays_remote() {
+        // The merged timeline puts the streams in start-time order, so a
+        // remote interjection lands between two of the user's chunks. It is
+        // still a different person: the bridge must not borrow `You`.
+        let mut remote = piece(Some("Berni"), "¿Me está viendo?", true);
+        remote.source = ChunkSource::Sys;
+        let mut pieces = vec![
+            piece(Some("You"), "before the line.", true),
+            remote,
+            piece(Some("You"), "after the line.", true),
+        ];
+        bridge_short_interjections(&mut pieces);
+        assert_eq!(pieces[1].label.as_deref(), Some("Berni"));
+    }
+
+    #[test]
+    fn a_continuation_chain_does_not_cross_streams() {
+        let mut remote = piece(Some("Berni"), "say something here", true);
+        remote.source = ChunkSource::Sys;
+        let mut pieces = vec![
+            piece(Some("You"), "I was going to", true),
+            remote,
+        ];
+        absorb_text_continuation_chains(&mut pieces);
+        assert_eq!(pieces[0].label.as_deref(), Some("You"));
+        assert_eq!(pieces[1].label.as_deref(), Some("Berni"));
     }
 
     #[test]
