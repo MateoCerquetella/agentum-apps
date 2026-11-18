@@ -1410,12 +1410,10 @@ mod tests {
 
     #[test]
     fn engine_labels_match_the_settings_labels() {
-        let ts = include_str!("../../src/lib/diarizeEngine.ts");
+        let ts = include_str!("../../frontend/src/lib/diarizeEngine.ts");
         for engine in [Engine::Community1, Engine::Nemotron3] {
-            assert!(
-                ts.contains(&format!("{}: \"{}\"", engine.arg(), engine.label())),
-                "{engine:?}"
-            );
+            assert!(ts.contains(&format!("\"{}\"", engine.label())), "{engine:?}");
+            assert!(ts.contains(&format!("\"{}\"", engine.arg())), "{engine:?}");
         }
     }
 

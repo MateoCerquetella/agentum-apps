@@ -39,7 +39,9 @@ fi
 # exist before `tauri build` runs or the bundler fails on a missing sidecar.
 ./scripts/build-mcp.sh
 
-pnpm tauri build
+# The frontend's dependencies and Tauri CLI come from frontend/ (pnpm).
+(cd frontend && pnpm install --frozen-lockfile)
+frontend/node_modules/.bin/tauri build
 
 OUT_DIR="src-tauri/target/release/bundle/dmg"
 DMG=$(ls -t "$OUT_DIR"/*.dmg 2>/dev/null | head -n1 || true)

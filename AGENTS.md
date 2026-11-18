@@ -1,5 +1,8 @@
 # Eardrop — project notes
 
+> **Frontend:** Preact + Vite + TypeScript in `frontend/` (React-compatible components, no WASM). The React app was ported to Rust/Leptos, and that crate is now retired under `attic/ui-rust/`; on 2026-11-18 the app moved back to the TSX frontend, this time on Preact. Build: `cd frontend && pnpm install && pnpm build`, then `frontend/node_modules/.bin/tauri dev|build`, or use `scripts/build-dmg.sh` / `scripts/release.sh`. Paths below name `src/...` — read them as `frontend/src/...`; "React" means Preact's compatibility layer. CLAUDE.md is the current reference.
+
+
 ## What this app is
 
 **Eardrop** is a personal meeting-notes app for Linux and macOS, inspired by Granola. You take freeform notes during a meeting; in parallel, the app records mic + system audio, transcribes the call, and produces a structured AI summary that fuses your notes with the transcript. Built for personal/small-team use, not SaaS — your data, your API keys, local SQLite, no backend.

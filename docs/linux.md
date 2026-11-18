@@ -1,7 +1,7 @@
 # Eardrop on Linux
 
-This branch is a Linux port of the capture pipeline. The React frontend and
-the recording flow are unchanged; what differs is the platform layer behind
+This branch is a Linux port of the capture pipeline. The frontend (Rust,
+`ui/`) and the recording flow are shared with macOS; what differs is the platform layer behind
 them.
 
 ## Build
@@ -17,8 +17,8 @@ uv tool install cmake        # or install cmake with the system package manager
 ```
 
 ```bash
-pnpm install
-pnpm build
+scripts/ui-tools.sh
+(cd ui && PATH="$PWD/.tools:$PATH" trunk build --release)
 scripts/build-linux-sidecars.sh
 cargo build --release --manifest-path src-tauri/Cargo.toml \
   --features custom-protocol --bin eardrop

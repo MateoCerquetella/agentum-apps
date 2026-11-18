@@ -1,5 +1,5 @@
 {
-  "name": "eardrop",
+  "name": "eardrop-frontend",
   "private": true,
   "version": "0.1.0",
   "author": "Mateo Cerquetella",
@@ -48,7 +48,8 @@
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^2.6.0",
     "tippy.js": "^6.3.7",
-    "zustand": "^5.0.2"
+    "zustand": "^5.0.2",
+    "preact": "^11.2.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -70,5 +71,5 @@
     "vite": "^6.0.5",
     "vitest": "^4.1.8"
   },
-  "description": "Eardrop — personal meeting notes that remember what was said"
+  "description": "Eardrop \u2014 personal meeting notes that remember what was said"
 }

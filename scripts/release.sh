@@ -7,11 +7,11 @@
 #   - .env.notarise present (Apple notarytool + Tauri updater key)
 #   - gh CLI authenticated (`gh auth status`)
 #   - Working tree clean
-#   - Versions in package.json + tauri.conf.json + Cargo.toml all match
+#   - Versions in frontend/package.json + tauri.conf.json + src-tauri/Cargo.toml all match
 #   - That version is greater than the latest GitHub release
 #   - Optional: cargo-sweep (`cargo install cargo-sweep`), which prunes target/
 #
-# Usage: pnpm release   (or: ./scripts/release.sh)
+# Usage: ./scripts/release.sh
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -39,20 +39,31 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 # 2. Read + cross-check versions across the three files.
-VERSION_PKG=$(node -p "require('./package.json').version")
-VERSION_CONF=$(node -p "require('./src-tauri/tauri.conf.json').version")
+VERSION_PKG=$(node -p "require('./frontend/package.json').version")
+VERSION_CONF=$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.json'))['version'], end='')")
 VERSION_CARGO=$(awk -F\" '/^version *=/ {print $2; exit}' src-tauri/Cargo.toml)
 
 if [[ "$VERSION_PKG" != "$VERSION_CONF" || "$VERSION_PKG" != "$VERSION_CARGO" ]]; then
   echo "error: version mismatch:" >&2
-  echo "  package.json:       $VERSION_PKG" >&2
+  echo "  frontend/package.json: $VERSION_PKG" >&2
   echo "  tauri.conf.json:    $VERSION_CONF" >&2
   echo "  src-tauri/Cargo.toml: $VERSION_CARGO" >&2
   echo "  bump all three to the same value before releasing" >&2
   exit 1
 fi
 
-node scripts/check-release-notes.mjs "$VERSION_PKG"
+# The changelog gate: a complete entry for this version in
+# frontend/src/content/releases.ts (Home's "What's new").
+RELEASE_VERSION="$VERSION_PKG" node -e '
+const fs = require("fs");
+const src = fs.readFileSync("frontend/src/content/releases.ts", "utf8");
+const v = process.env.RELEASE_VERSION;
+const has = src.includes(`version: "${v}"`) && src.includes("paragraphs:") && src.includes("highlights:");
+process.exit(has ? 0 : 1);
+' || {
+  echo "error: no complete changelog entry for $VERSION_PKG in frontend/src/content/releases.ts" >&2
+  exit 1
+}
 
 VERSION="$VERSION_PKG"
 TAG="v$VERSION"
@@ -151,8 +162,8 @@ esac
 
 LATEST_JSON="src-tauri/target/release/bundle/latest.json"
 
-# Pass all the values into node via env so bash never interpolates into
-# the JS source — that breaks on `${...}` JS template-style fragments.
+# Pass the values through the environment so bash never interpolates them
+# into the Python source.
 VERSION="$VERSION" \
 TAG="$TAG" \
 PUB_DATE="$PUB_DATE" \
@@ -160,24 +171,23 @@ DOWNLOAD_URL="$DOWNLOAD_URL" \
 PLATFORM="$PLATFORM" \
 SIG_FILE="$SIG_FILE" \
 LATEST_JSON="$LATEST_JSON" \
-node <<'NODE_EOF'
-const fs = require('fs');
-const {
-  VERSION, TAG, PUB_DATE, DOWNLOAD_URL, PLATFORM, SIG_FILE, LATEST_JSON,
-} = process.env;
-const manifest = {
-  version: VERSION,
-  notes: `See https://github.com/MateoCerquetella/eardrop/releases/tag/${TAG}`,
-  pub_date: PUB_DATE,
-  platforms: {
-    [PLATFORM]: {
-      signature: fs.readFileSync(SIG_FILE, 'utf8').trim(),
-      url: DOWNLOAD_URL,
+python3 <<'PY_EOF'
+import json, os
+e = os.environ
+manifest = {
+    "version": e["VERSION"],
+    "notes": f"See https://github.com/MateoCerquetella/eardrop/releases/tag/{e['TAG']}",
+    "pub_date": e["PUB_DATE"],
+    "platforms": {
+        e["PLATFORM"]: {
+            "signature": open(e["SIG_FILE"]).read().strip(),
+            "url": e["DOWNLOAD_URL"],
+        },
     },
-  },
-};
-fs.writeFileSync(LATEST_JSON, JSON.stringify(manifest, null, 2));
-NODE_EOF
+}
+with open(e["LATEST_JSON"], "w") as f:
+    json.dump(manifest, f, indent=2)
+PY_EOF
 
 echo "latest.json:"
 cat "$LATEST_JSON"

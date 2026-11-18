@@ -74,8 +74,7 @@ Packages (Arch names): `webkit2gtk-4.1`, `gtk3`, `libappindicator`, `librsvg`,
 
 ```bash
 uv tool install cmake          # if cmake is not installed
-pnpm install
-pnpm build
+(cd frontend && pnpm install && pnpm build)
 scripts/build-linux-sidecars.sh
 cargo build --release --manifest-path src-tauri/Cargo.toml \
   --features custom-protocol --bin eardrop
@@ -89,11 +88,11 @@ Add `vulkan` to `--features` for GPU Whisper (needs `VULKAN_SDK`). Run
 ### macOS
 
 ```bash
-pnpm install
+(cd frontend && pnpm install)
 scripts/build-sidecar.sh
 scripts/build-diarize.sh
 scripts/build-mcp.sh
-pnpm tauri build
+frontend/node_modules/.bin/tauri build
 ```
 
 The macOS build uses the Swift sidecars for capture and speaker detection.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cargo runner hook for `pnpm tauri dev` (see src-tauri/.cargo/config.toml).
+# Cargo runner hook for `cargo tauri dev` (see src-tauri/.cargo/config.toml).
 #
 # Cargo links debug binaries ad-hoc, so their designated requirement is
 # `cdhash H"..."` — a hash of that one build. macOS stores Keychain ACL trust

@@ -26,9 +26,10 @@ STAMP="src-tauri/binaries/.audio-capture-$TRIPLE.stamp"
 ENTITLEMENTS="src-tauri/sidecar.entitlements"
 
 # Pull the Developer ID from tauri.conf.json so we have one source of truth.
-IDENTITY=$(node -e "
-  const c = require('./src-tauri/tauri.conf.json');
-  process.stdout.write((c.bundle && c.bundle.macOS && c.bundle.macOS.signingIdentity) || '');
+IDENTITY=$(python3 -c "
+import json
+c = json.load(open('src-tauri/tauri.conf.json'))
+print(((c.get('bundle') or {}).get('macOS') or {}).get('signingIdentity') or '', end='')
 ")
 
 # Source hash includes the entitlements + signing identity so changes to

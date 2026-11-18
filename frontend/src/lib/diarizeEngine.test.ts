@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import commandsRs from "../../src-tauri/src/commands.rs?raw";
-import diarizeRs from "../../src-tauri/src/diarize.rs?raw";
+import commandsRs from "../../../src-tauri/src/commands.rs?raw";
+import diarizeRs from "../../../src-tauri/src/diarize.rs?raw";
 import { mockTauri } from "../test/tauri";
 import type { DiarizeEngine } from "./ipc";
 import {

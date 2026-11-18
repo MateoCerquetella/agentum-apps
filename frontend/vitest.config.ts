@@ -4,6 +4,9 @@ import { defineConfig } from "vitest/config";
 // dev/build pipeline never pulls in the test runner). jsdom gives store/UI
 // tests a `window`; pure-function tests don't need it but it's harmless.
 export default defineConfig({
+  // Two tests read the Rust sources they mirror (`?raw`) from ../src-tauri,
+  // which is outside this project root.
+  server: { fs: { allow: [".."] } },
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],

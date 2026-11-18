@@ -49,9 +49,10 @@ chmod +x "$DEST"
 xattr -cr "$DEST" || true
 
 # One source of truth for the identity: tauri.conf.json.
-IDENTITY=$(node -e "
-  const c = require('./src-tauri/tauri.conf.json');
-  process.stdout.write((c.bundle && c.bundle.macOS && c.bundle.macOS.signingIdentity) || '');
+IDENTITY=$(python3 -c "
+import json
+c = json.load(open('src-tauri/tauri.conf.json'))
+print(((c.get('bundle') or {}).get('macOS') or {}).get('signingIdentity') or '', end='')
 ")
 
 if [[ -n "$IDENTITY" ]] && security find-identity -v -p codesigning | grep -qF "$IDENTITY"; then

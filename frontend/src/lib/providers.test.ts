@@ -1,4 +1,4 @@
-import src from "../../src-tauri/src/providers.rs?raw";
+import src from "../../../src-tauri/src/providers.rs?raw";
 import { describe, expect, it } from "vitest";
 import { KEY_PROVIDERS, PROVIDERS, TRANSCRIBE_KEY_PROVIDERS, isKeyProvider } from "./providers";
 

@@ -20,9 +20,10 @@ DEST="src-tauri/binaries/speaker-diarize-$TRIPLE"
 STAMP="src-tauri/binaries/.speaker-diarize-$TRIPLE.stamp"
 
 # Pull the Developer ID from tauri.conf.json so we have one source of truth.
-IDENTITY=$(node -e "
-  const c = require('./src-tauri/tauri.conf.json');
-  process.stdout.write((c.bundle && c.bundle.macOS && c.bundle.macOS.signingIdentity) || '');
+IDENTITY=$(python3 -c "
+import json
+c = json.load(open('src-tauri/tauri.conf.json'))
+print(((c.get('bundle') or {}).get('macOS') or {}).get('signingIdentity') or '', end='')
 ")
 
 # Hash includes the signing identity so changing it invalidates the cache.

@@ -1,9 +1,13 @@
-# Frontend
-node_modules/
-dist/
-.vite/
+# Frontend (Preact + Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
 *.log
-*.tsbuildinfo
+
+# Retired Leptos frontend
+attic/ui-rust/target/
+attic/ui-rust/dist/
+attic/ui-rust/.tools/
 
 # Tauri / Rust
 src-tauri/target/
@@ -51,3 +55,7 @@ x-posts/
 
 # Python bytecode from running the Linux diarizer test
 __pycache__/
+
+# Local comparison build and the retired Leptos frontend
+frontend/dist-react/
+attic/

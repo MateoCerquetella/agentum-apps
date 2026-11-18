@@ -1,4 +1,5 @@
-# Eardrop — project notes
+> **The frontend is Preact + TypeScript.** It lives in `frontend/` (Vite, React-compatible components via `preact/compat`), built to `frontend/dist` and loaded by Tauri. The intermediate Rust/Leptos port is retired under `attic/ui-rust/` and is not built. Paths below that name `src/...` mean `frontend/src/...`; React-specific notes (Radix, Tiptap, Zustand, jsdom, `pnpm mock`, ESLint) apply unchanged, with React replaced by Preact's compatibility layer. There is no WASM in the shipped app.
+
 
 ## What this app is
 
@@ -104,7 +105,7 @@
 
 ## Tech stack
 
-### Frontend (`src/`)
+### Frontend (`ui/` — Rust; the React `src/` described below is gone)
 
 - **React 19** + **TypeScript** + **Vite 6** + **Tauri 2** (`@tauri-apps/api` for `invoke` + event listeners).
 - **React Router 7** — note routing (`/note/:id`), settings, home.
@@ -223,19 +224,19 @@ Two Swift Package binaries that run alongside the Tauri main process. Both bundl
 
 | Command | What it does |
 |---|---|
-| `pnpm dev` | Vite dev server only (frontend) |
-| `pnpm mock` | Visual-check harness (`mock.html` + `src/mockBoot.tsx`): renders a real component against a mocked Tauri IPC in a plain browser, so layout/token bugs jsdom can't see are visible. Pick a scenario with `?case=<name>`, and a design with `?palette=<id>&theme=light\|dark` (the harness writes both attributes on `<html>` exactly as the app does; `?case=themes` is a specimen sheet of every token-driven surface, for judging a theme as a design). Dev-only — Vite builds `index.html` only, so it never ships. Some scenarios exist to be *measured* rather than looked at: `?case=toolbar-*` stands `NoteToolbar` in a fixed-width card, and **`scripts/measure-toolbar.js`** (pasted into the browser console there) sweeps 300–900px across both sidebar gutters and reports whether the row ever overflows (`scrollWidth > clientWidth`) plus its tightest slack. jsdom pins every box to 0, so this is the only place that question can be asked — the thresholds in `NoteToolbar` and the value of `BODY_MIN` come from that script, and should be re-derived with it after any change to the row's contents or a theme's control metrics. **`?case=recbar-*` + `scripts/measure-recording-bar.js`** are the same arrangement for the recording bar's controls row (#177): they sweep the body column 380–900px and report whether the row ever leaves it, forcing the widest honest content — a 90-minute capture, paused, with an hour-plus timer — since the mock's clock starts at zero. `?case=notes` and `?case=notes-folder` render the whole app on the two grid views against a populated library (`src/test/noteLibrary.ts`) — card density, excerpt length and a borderless card's separation from its ground are all things jsdom pins to zero. **A scenario wrapper must mirror the real container** (e.g. the onboarding canvas in `Onboarding.tsx`); a plain `<div>` wrapper left `StepShell`'s `max-w-lg` box hugging the left edge and looked exactly like a layout bug in the component under review |
-| `pnpm lint` | ESLint over `src/` — a **correctness** net, not a style pass (there's no formatter). `react-hooks/rules-of-hooks` is the reason it exists: a hook below an early return type-checks, passes every unit test of the components it renders, and then crashes the whole view with "Rendered more hooks than during the previous render". `exhaustive-deps` is a warning because several omissions here are deliberate and commented. Type-aware rules are off — `pnpm build` runs `tsc -b`. Expect 0 errors / ~5 warnings |
-| `pnpm tauri dev` | Tauri dev (assumes sidecars already built). Each `cargo run` goes through `scripts/dev-sign.sh` first — see **Dev builds are code-signed too** below |
+| `cd ui && PATH="$PWD/.tools:$PATH" trunk serve` | The frontend alone in a browser on :1421. With no Tauri behind it (`ipc::available()` false) the store loads `ui/src/demo.rs`'s sample library, so layout and themes can be judged without the app — the old `pnpm mock`. Pick a design with Settings → Appearance |
+| `cd ui && cargo test` | The frontend's pure rules (excerpt, filters, speakers, sessions, providers, diarize engine, chat targets, theme token contract…), natively — no browser. Includes the pins that read `src-tauri/src/*.rs` (provider registry, diarize defaults) and `theme_contract`, which fails naming every token a theme file misses. `cargo check --target wasm32-unknown-unknown` is the type check |
+| `scripts/ui-tools.sh` | Fetch the prebuilt tools the frontend and the bundle build with into `ui/.tools` (gitignored): trunk, Tailwind's standalone CLI and `cargo-tauri`. **There is no Node in this repo** — the React frontend was ported to Rust and removed (2026-11-18; a backup tarball is in `~/Developer/backups/`) |
+| `ui/.tools/cargo-tauri dev` | Tauri dev on the Rust frontend (`beforeDevCommand` runs `trunk serve`; assumes sidecars already built). Each `cargo run` goes through `scripts/dev-sign.sh` first — see **Dev builds are code-signed too** below |
 | `./scripts/build-sidecar.sh` | Build + Developer ID sign the audio-capture Swift sidecar (skips if unchanged) |
 | `./scripts/build-diarize.sh` | Build + Developer ID sign the speaker-diarize Swift sidecar (skips if unchanged) |
 | `swift test` | From `speaker-diarize/`. The sidecar's pure logic in `Sources/DiarizeCore` — today the community-1 threshold conversion |
 | `./scripts/build-mcp.sh` | Build + Developer ID sign the `eardrop-mcp` server binary into `src-tauri/binaries/`. No source-hash skip (cargo already does that); it writes a zero-byte placeholder first, because `eardrop-mcp` is a declared `externalBin` and tauri-build fails the very compile that produces it when the file is missing |
-| `pnpm icon` | Regenerate the macOS app icon from `src-tauri/icons/source.png` |
+| `scripts/build-icon.sh` | Regenerate the macOS app icon from `src-tauri/icons/source.png` |
 | `cargo run --release -p echo-probe -- …` | From `src-tauri/`. The measurement CLI of the crate whose `delay` and `aec` modules the app's echo pass also runs (#196): the mic's echo lag behind sys per window (GCC-PHAT; level, polarity, drift, steps), split into start offset and output path with a take's `capture-<session_id>.json`; the same lag from a mixed `playback.wav` alone; and offline reference-based echo cancellation of the mic for the diarize input. `session <recordings/<note>/<session>>` does all of it for one take, `selftest` checks a build against known answers. Refuses to write audio under `so.eardrop.app/`. See `docs/research/stream-alignment-and-echo.md` |
-| `pnpm tauri build` | Production bundle (`.app` + `.dmg`). It does **not** build the sidecars — `beforeBuildCommand` is just `pnpm build` (the frontend), so a bare `pnpm tauri build` bundles whatever binaries already sit in `src-tauri/binaries/`, however stale. Run the build scripts first, or use `pnpm dmg`, which is the supported path |
-| `pnpm dmg` | Wrapper: builds `audio-capture`, the Metal library and `eardrop-mcp`, then `pnpm tauri build`; prints final DMG path. Note it does **not** run `build-diarize.sh` — the diarize sidecar is expected to be already built in `src-tauri/binaries/`, so run that script by hand after changing its Swift |
-| `pnpm release` | Full release pipeline: build + notarise + staple + sign updater payload + tag + push + GitHub release |
+| `ui/.tools/cargo-tauri build` | Production bundle (`.app` + `.dmg`). It does **not** build the sidecars — `beforeBuildCommand` only builds the frontend (`trunk build --release` into `ui/dist`), so a bare build bundles whatever binaries already sit in `src-tauri/binaries/`, however stale. Run the build scripts first, or use `scripts/build-dmg.sh`, which is the supported path |
+| `scripts/build-dmg.sh` | Wrapper: fetches the tools, builds `audio-capture`, the Metal library and `eardrop-mcp`, then `cargo-tauri build`; prints final DMG path. Note it does **not** run `build-diarize.sh` — the diarize sidecar is expected to be already built in `src-tauri/binaries/`, so run that script by hand after changing its Swift |
+| `scripts/release.sh` | Full release pipeline: build + notarise + staple + sign updater payload + tag + push + GitHub release |
 
 DMG output lands in `src-tauri/target/release/bundle/dmg/`.
 
@@ -261,7 +262,7 @@ export APPLE_API_ISSUER=<Issuer UUID>
 export APPLE_API_KEY_PATH=/Users/michaelwilhelmsen/.private_keys/AuthKey_<Key ID>.p8
 ```
 
-`scripts/build-dmg.sh` sources this before invoking `pnpm tauri build`. Tauri's bundler detects the env vars and runs `xcrun notarytool submit --wait` + stapler automatically.
+`scripts/build-dmg.sh` sources this before invoking `cargo-tauri build`. Tauri's bundler detects the env vars and runs `xcrun notarytool submit --wait` + stapler automatically.
 
 If `.env.notarise` is absent, the build is still Developer ID signed but not notarised — first launch needs right-click → Open.
 
@@ -294,13 +295,13 @@ Common failure causes: nested binary missing hardened runtime, missing entitleme
 
 ## Releases
 
-Run `pnpm release` to ship a new version. The script builds a notarised + stapled DMG, signs an updater manifest, creates a GitHub release, and uploads all assets so existing installs see the update.
+Run `scripts/release.sh` to ship a new version. The script builds a notarised + stapled DMG, signs an updater manifest, creates a GitHub release, and uploads all assets so existing installs see the update.
 
-**Required for every release:** update `src/content/releases.ts` with an entry matching the new version, a release date, user-facing title, summary, detailed paragraphs, and highlights. Include verified related issues from `MateoCerquetella/eardrop` only, with titles and status. Add or update the optional feature illustration when the change is visible, and check the home list and popup in light and dark mode. Keep previous entries; Home shows the latest three. `pnpm release` blocks publishing when the current version has no complete changelog entry.
+**Required for every release:** update `ui/src/content.rs` (`RELEASES`) with an entry matching the new version, a release date, user-facing title, summary, detailed paragraphs, and highlights. Include verified related issues from `MateoCerquetella/eardrop` only, with titles and status. Add or update the optional feature illustration when the change is visible, and check the home list and popup in light and dark mode. Keep previous entries; Home shows the latest three. `scripts/release.sh` blocks publishing when the current version has no complete changelog entry (it runs the `release_notes_ready` test in `ui/` with `RELEASE_VERSION` set).
 
 **Before each release, bump the version number in three places** (they must match exactly, or auto-update will misbehave):
 
-1. `package.json` → `"version": "X.Y.Z"`
+1. `ui/Cargo.toml` → `version = "X.Y.Z"`
 2. `src-tauri/tauri.conf.json` → `"version": "X.Y.Z"`
 3. `src-tauri/Cargo.toml` → `version = "X.Y.Z"`
 
@@ -309,7 +310,7 @@ Convention: semver. Bug fix → patch (`0.24.0` → `0.24.1`). New feature → m
 The script:
 1. Refuses to run if the working tree is dirty or the version isn't bumped beyond the latest GitHub release.
 2. Prunes `src-tauri/target/` with `cargo sweep --installed`, dropping everything compiled by a Rust toolchain that is no longer installed — each Rust update otherwise leaves a full copy of every dependency behind (7.4 GB of a 9.8 GB `target/release` when this was added). Skipped with a note if cargo-sweep isn't installed (`cargo install cargo-sweep`), never fatal, and skipped along with the build under `SKIP_BUILD=1`.
-3. Builds the DMG (`pnpm dmg`), signs + notarises + staples + produces a `.sig` file via the Tauri updater key.
+3. Builds the DMG (`scripts/build-dmg.sh`), signs + notarises + staples + produces a `.sig` file via the Tauri updater key.
 4. Resolves the artifacts **by version and by payload, never by newest-on-disk**, then generates `latest.json` with version, signature, and the GitHub download URL. The DMG is demanded by name (`Eardrop_<version>_*.dmg`, exactly one match); the updater tarball's name carries no version at all, so its `CFBundleShortVersionString` is read out of the payload and must equal the release version. This exists because tauri bundles app → DMG → updater tarball: a failure in the DMG step (v0.52.0 hit one — macOS refusing `bundle_dmg.sh` its Finder-automation prompt in a detached shell) leaves the app rebuilt and the **previous release's tarball still in place**, which the old `ls -t` picked up happily. That publishes the new version carrying the old payload, with a signature that verifies because it is the old payload's own — every install takes the update and moves silently backwards, and nothing about the release looks wrong. `SKIP_BUILD=1` reuses artifacts on disk and is the path this trap is reached through.
 5. Tags the commit `v<version>`, pushes the tag, creates a GitHub release, uploads `.dmg` + `.sig` + `latest.json` as assets.
 

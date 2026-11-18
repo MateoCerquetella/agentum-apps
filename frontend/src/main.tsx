@@ -35,6 +35,14 @@ import "./styles/globals.css";
 // and a first frame without `data-palette` renders as `warm` whatever the user
 // picked. See applyCachedPalette().
 applyCachedPalette();
+
+// The app window is opaque; only the live card and the meeting prompt are
+// see-through. Setting it inline keeps the canvas painted even if a theme
+// stylesheet hasn't loaded yet (a transparent app window shows the desktop).
+if (window.__EARDROP_LIVE__ === undefined && window.__EARDROP_MEETING__ === undefined) {
+  document.documentElement.style.background = "var(--color-canvas)";
+  document.body.style.background = "var(--color-canvas)";
+}
 // Apple's system font for the macOS and Graphite themes, off a Mac.
 registerSystemSansStandIn();
 
