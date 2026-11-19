@@ -2414,11 +2414,17 @@ async fn finalize_session(
         return;
     };
     let recordings = sessions::recordings_dir(&app_dir, note_id);
-    // The timeline wins where there is one: it measures content, and trailing
-    // silence isn't worth showing as part of a take's length.
-    let duration_ms = match timeline_duration_ms(&sessions::session_write_dir(&recordings, session_id)) {
-        0 => captured_duration_ms,
-        from_timeline => from_timeline,
+    // The timeline wins where it is believable: it measures content, and
+    // trailing silence isn't worth showing. But when it is much shorter than
+    // the captured audio, the drain timed out and the timeline only covers the
+    // part that was transcribed — the audio is the truth then.
+    let from_timeline = timeline_duration_ms(&sessions::session_write_dir(&recordings, session_id));
+    let duration_ms = if from_timeline == 0
+        || captured_duration_ms > from_timeline.saturating_add((from_timeline / 10).max(5_000))
+    {
+        captured_duration_ms.max(from_timeline)
+    } else {
+        from_timeline
     };
     let session_id = session_id.to_string();
     let started_at = started_at.to_string();
@@ -3156,7 +3162,11 @@ async fn drain_inflight_reporting(inflight: &Inflight, mut on_done: impl FnMut(u
         }
     };
     let timed_out =
-        tokio::time::timeout(std::time::Duration::from_secs(300), drain).await.is_err();
+        // Long enough for an hour-long local-Whisper backlog: the old five
+        // minutes cut an 11-minute call off after its first 100 seconds and
+        // dropped 279 finished-but-untranscribed chunks. Waiting is slow;
+        // dropping the meeting is permanent.
+        tokio::time::timeout(std::time::Duration::from_secs(3600), drain).await.is_err();
     if timed_out {
         let remaining: Vec<_> = inflight.lock().drain(..).collect();
         eprintln!(
@@ -4320,6 +4330,82 @@ pub async fn transcribe_note(
     // No `emit_error` here: the command's rejection is what the caller toasts,
     // and emitting as well would show the same message twice.
     result
+}
+
+/// How much longer the retained audio must be than the timeline before the
+/// take is treated as truncated rather than merely trailing off into silence.
+const TRUNCATED_TAKE_GRACE_MS: u64 = 30_000;
+
+/// Finish takes whose stop-time drain timed out before their audio did.
+///
+/// The drain used to give up after five minutes and keep only the transcribed
+/// prefix; an 11-minute call could end up with 100 seconds of text while its
+/// playback held all 688. The drain now waits, but the takes already on disk
+/// keep that shape. This scans once at launch, replays the full retained
+/// streams through the same `transcribe_note` path, and repairs the manifest
+/// duration. One attempt per take (`.truncated-recovery-attempted`), so a note
+/// that cannot recover is not re-run on every launch.
+pub(crate) async fn recover_truncated_takes(app: AppHandle) {
+    let Ok(app_dir) = app.path().app_data_dir() else { return };
+    let Ok(notes) = std::fs::read_dir(sessions::recordings_root(&app_dir)) else { return };
+    // Only recent takes: this is a safety net for a call that just happened,
+    // not a reason to re-transcribe a months-old test library at every launch.
+    let cutoff = chrono::Local::now().timestamp_millis() - 48 * 3_600_000;
+    for note in notes.flatten().filter(|n| n.path().is_dir()) {
+        let note_id = note.file_name().to_string_lossy().to_string();
+        let recordings = note.path();
+        let created_at = {
+            let state: State<AppState> = app.state();
+            let conn = state.db.lock();
+            db::get_note(&conn, &note_id).ok().map(|n| n.created_at)
+        };
+        if created_at.is_none_or(|created| created < cutoff) {
+            continue;
+        }
+        let mut pending: Vec<(String, u64)> = Vec::new();
+        for (entry, session_dir) in sessions::resolve_sessions(&recordings) {
+            let timeline_ms = timeline_duration_ms(&session_dir);
+            if timeline_ms == 0 {
+                continue; // unlabelled; the launch label pass owns it
+            }
+            let audio_ms = ["mic", "sys", "playback"]
+                .into_iter()
+                .filter_map(|name| {
+                    kept_audio::find(&session_dir, name)
+                        .and_then(|path| kept_audio::duration_ms(&path))
+                })
+                .max()
+                .unwrap_or(0);
+            if audio_ms <= timeline_ms.saturating_add(TRUNCATED_TAKE_GRACE_MS) {
+                continue;
+            }
+            if session_dir.join(".truncated-recovery-attempted").exists() {
+                continue;
+            }
+            if std::fs::write(session_dir.join(".truncated-recovery-attempted"), b"").is_ok() {
+                pending.push((entry.id.clone(), audio_ms));
+            }
+        }
+        if pending.is_empty() {
+            continue;
+        }
+        eprintln!(
+            "sessions: recovering {} truncated take(s) of {note_id} (audio longer than timeline)",
+            pending.len()
+        );
+        let state: State<AppState> = app.state();
+        match transcribe_note(app.clone(), state, note_id.clone(), sessions::TranscribeScope::All).await {
+            Ok(()) => {
+                for (session_id, audio_ms) in &pending {
+                    if let Err(e) = sessions::repair_session_duration(&recordings, session_id, *audio_ms) {
+                        eprintln!("sessions: repair duration for {session_id}: {e}");
+                    }
+                }
+                eprintln!("sessions: recovered truncated take(s) of {note_id}");
+            }
+            Err(e) => eprintln!("sessions: could not recover truncated take(s) of {note_id}: {e}"),
+        }
+    }
 }
 
 /// Per-note deferred-transcription lifecycle, on its own channel for the same

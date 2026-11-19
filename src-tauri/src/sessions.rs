@@ -431,6 +431,32 @@ pub fn adopt_unfinished_takes(recordings_dir: &Path) -> Vec<String> {
     adopted
 }
 
+/// Raise one take's manifest duration to the captured audio's length.
+///
+/// The normal post-stop path settles `duration_ms` from the timeline, which is
+/// right until a drain timeout truncates that timeline: the take then claims
+/// the transcribed hundred seconds while its playback is eleven minutes. This
+/// is the local repair for that shape, used by the launch recovery pass. It
+/// only ever raises the number, never lowers it, so a take with a believable
+/// timeline is untouched.
+///
+/// The cloud sync treats a session's scalars as immutable; a repaired local
+/// entry is still consistent with the audio, and a teammate's copy keeps its
+/// own value until the note is re-pushed. Personal notes are the ordinary case
+/// here.
+pub fn repair_session_duration(recordings_dir: &Path, session_id: &str, duration_ms: u64) -> std::io::Result<bool> {
+    let Some(mut manifest) = read_manifest(recordings_dir) else { return Ok(false) };
+    let Some(entry) = manifest.sessions.iter_mut().find(|e| e.id == session_id) else {
+        return Ok(false);
+    };
+    if entry.duration_ms >= duration_ms {
+        return Ok(false);
+    }
+    entry.duration_ms = duration_ms;
+    write_manifest(recordings_dir, &manifest)?;
+    Ok(true)
+}
+
 /// Record that one take has been transcribed (#146): flip
 /// [`SessionEntry::transcribed`] to `true`. Returns `false` when the note has
 /// no manifest entry with that id — the caller has nothing to correct, and
@@ -1205,6 +1231,20 @@ mod tests {
         assert_eq!(sessions[1].0.id, "uuid-b");
         assert_eq!(sessions[1].0.duration_ms, 2000);
         assert_eq!(existing_session_count(&rec), 2);
+    }
+
+    #[test]
+    fn repair_session_duration_only_raises_and_is_idempotent() {
+        let tmp = TempDir::new().unwrap();
+        let rec = recordings_dir(tmp.path(), "note1");
+        append_session(&rec, "uuid-a", "", 1_000, vec!["mic".into()], Transcribed::Yes).unwrap();
+
+        assert!(repair_session_duration(&rec, "uuid-a", 5_000).unwrap());
+        assert_eq!(resolve_sessions(&rec)[0].0.duration_ms, 5_000);
+        assert!(!repair_session_duration(&rec, "uuid-a", 4_000).unwrap(), "never shrink");
+        assert!(!repair_session_duration(&rec, "missing", 9_000).unwrap());
+        assert!(repair_session_duration(&rec, "uuid-a", 6_000).unwrap());
+        assert_eq!(resolve_sessions(&rec)[0].0.duration_ms, 6_000);
     }
 
     #[test]

@@ -325,6 +325,11 @@ where
                 }
             }
 
+            // Takes whose stop-time drain timed out keep only the transcribed
+            // prefix on disk; replay the full retained streams once at launch
+            // and repair their manifest length. See `recover_truncated_takes`.
+            tauri::async_runtime::spawn(commands::recover_truncated_takes(app.handle().clone()));
+
             // One-shot migration of the legacy single-custom-prompt setting
             // into the summary_prompts table. Same flag-guarded shape as the
             // migration above.
