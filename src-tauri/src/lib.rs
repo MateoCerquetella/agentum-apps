@@ -268,6 +268,13 @@ where
                 let selected = commands::selected_diarize_engine(&state);
                 diarize::prepare_nemotron_at_launch(app.handle(), selected);
             }
+            // Older builds learned "Me"/"Yo" as contacts; those are the user,
+            // and a second copy makes the next diarize split their own voice.
+            {
+                let state: tauri::State<AppState> = app.state();
+                let conn = state.db.lock();
+                voices::prune_self_voices(&conn);
+            }
             // People named in notes from before the voice memory, learned once.
             tauri::async_runtime::spawn(voices::backfill(app.handle().clone()));
             // Decoded copies of kept audio a reader left when the app stopped.

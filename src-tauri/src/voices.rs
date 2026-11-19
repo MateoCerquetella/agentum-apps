@@ -242,7 +242,28 @@ pub fn learnable(label: &str) -> bool {
     let numbered = label
         .strip_prefix("Speaker ")
         .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-    !label.is_empty() && label.chars().count() <= 60 && !numbered && label != "You" && label != "Call"
+    // First-person labels are the user, not a contact. Learning "Me" or "Yo"
+    // stores the user's own voice twice and makes the next call split them
+    // into two "people"; the microphone already carries that identity.
+    let first_person = matches!(
+        label.to_lowercase().as_str(),
+        "you" | "me" | "yo" | "i" | "myself" | "self" | "call"
+    );
+    !label.is_empty() && label.chars().count() <= 60 && !numbered && !first_person
+}
+
+/// Remove self-labels older builds learned as voices. One-shot; the flag makes
+/// it a no-op after the first run. `db::voices_all` still shows real people.
+pub fn prune_self_voices(conn: &rusqlite::Connection) {
+    const FLAG: &str = "voices_pruned_self_v1";
+    if db::get_setting(conn, FLAG).ok().flatten().is_some() {
+        return;
+    }
+    let _ = conn.execute(
+        "delete from voices where lower(name) in ('you','me','yo','i','myself','self')",
+        [],
+    );
+    let _ = db::set_setting(conn, FLAG, "1");
 }
 
 /// A new sample folded into what is remembered, weighted by speech on each
@@ -504,6 +525,8 @@ mod tests {
         assert!(learnable("Speaker of the house"));
         assert!(!learnable("Speaker 12"));
         assert!(!learnable("You"));
+        assert!(!learnable("Me"));
+        assert!(!learnable("yo"));
         assert!(!learnable("  "));
     }
 
