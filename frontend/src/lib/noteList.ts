@@ -53,7 +53,7 @@ const SUBSTANCE = /[\p{L}\p{N}]/u;
 // The colon test is language-neutral; the phrase list covers what the models
 // emit in this library's languages (no + en).
 function isPreamble(text: string): boolean {
-  return text.endsWith(":") || /^(her (er|følger)|here('s| is))\b/i.test(text);
+  return text.endsWith(":") || /^(her (er|følger)|here('s| is| are))\b/i.test(text);
 }
 
 // The summary's opening: its first substantive paragraph, or its first bullet

@@ -13,7 +13,7 @@ let notes: Note[] = [
     title: "Quarterly planning",
     body: "<p>The team agreed to ship the new frontend before the next release, with chat ported last.</p><ul><li><p>Owner: Mateo</p></li><li><p>Review on Friday</p></li></ul>",
     transcript: "Hege: Let's start with the roadmap.\nHege: We have three items.\nSpeaker 2: I think the frontend port is first.\nHege: Agreed.",
-    summary: "The team agreed to ship the new frontend before the next release, with chat ported last.\n\n- Owner: Mateo\n- Review on Friday",
+    summary: "The team agreed to ship the new frontend before the next release, with chat ported last.\n\n## Action Items\n- Mateo ships the new frontend before the next release\n- Review the chat port on Friday\n\n## Decisions\n- Chat is ported last",
     summary_preset: "meeting",
     folder_id: "f1",
     language: "en",

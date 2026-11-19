@@ -47,6 +47,7 @@ import { formatDateChip, monthGrid, toTimeInput, withTime } from "../lib/noteDat
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/Popover";
 import { shouldAdoptRemoteBody, shouldAdoptRemoteTitle, shouldRequestTitleForBody } from "../lib/noteSync";
 import { SpeakerLabels, speakerColorMap } from "../components/SpeakerLabels";
+import { SpeakerCheck } from "../components/SpeakerCheck";
 import { RecordingSessions } from "../components/RecordingSessions";
 import {
   formatDuration,
@@ -1671,6 +1672,11 @@ export function Note() {
                 {hasTranscript ? (
                   <>
                     <div className="shrink-0">
+                      <SpeakerCheck
+                        noteId={draft.id}
+                        transcript={draft.transcript}
+                        readOnly={readOnly}
+                      />
                       <SpeakerLabels
                         transcript={draft.transcript}
                         readOnly={readOnly}

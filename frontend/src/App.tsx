@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { Layout } from "./components/Layout";
 import { Home } from "./pages/Home";
 import { AllNotes } from "./pages/AllNotes";
+import { ActionItems } from "./pages/ActionItems";
 import { Chat, FolderChat } from "./pages/Chat";
 import { Note } from "./pages/Note";
 import { Folder } from "./pages/Folder";
@@ -126,6 +127,7 @@ function AppRoutes() {
         <Route element={<Layout />}>
           <Route path="/" element={<Home key={location.key} />} />
           <Route path="/all-notes" element={<AllNotes />} />
+          <Route path="/actions" element={<ActionItems />} />
           {/* Library-level destination, same tier as "All notes" (#95). */}
           <Route path="/chat" element={<Chat />} />
           <Route path="/note/:id" element={<Note />} />

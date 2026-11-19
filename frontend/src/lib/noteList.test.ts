@@ -48,6 +48,14 @@ describe("noteExcerpt", () => {
     expect(noteExcerpt(n)).toBe("Nordvik vil flytte arkivet.");
   });
 
+  it("steps over a model preamble that starts with 'Here are'", () => {
+    const n = makeNote({
+      id: "a",
+      summary: "Here are the meeting notes organized by topic.\n\n### 1. Goal\n* **The Goal:** connect Figma.",
+    });
+    expect(noteExcerpt(n)).toBe("The Goal: connect Figma.");
+  });
+
   it("falls back to the first bullet when the summary is all list", () => {
     const n = makeNote({ id: "a", summary: "## Punkter\n- **Tre** puljer\n- Pris uendret" });
     expect(noteExcerpt(n)).toBe("Tre puljer");

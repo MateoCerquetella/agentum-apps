@@ -7,6 +7,7 @@ import {
   Folder as FolderIcon,
   FolderPlus,
   Home as HomeIcon,
+  ListChecks,
   MessageCircle,
   Plus,
   Search,
@@ -24,6 +25,7 @@ import { ImportDialog } from "./ImportDialog";
 import { ChatConversations } from "./ChatConversations";
 import { useCloudStore } from "../lib/cloud";
 import { trafficLightSpacerCssPx, useZoomStore } from "../lib/zoom";
+import { openActionCount, useActionItemsVersion } from "../lib/actionItems";
 
 // Eardrop's mark: a block E in the Wrayth accent, drawn as a path so it
 // stays crisp at every sidebar size.
@@ -49,6 +51,11 @@ export function Sidebar({ onCollapse }: { onCollapse: () => void }) {
   const location = useLocation();
   const notes = useNotesStore((s) => s.notes);
   const folders = useNotesStore((s) => s.folders);
+  const actionVersion = useActionItemsVersion();
+  // actionVersion is the localStorage tick; the callback itself does not read
+  // it, but a change must re-count.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const actionCount = useMemo(() => openActionCount(notes), [notes, actionVersion]);
   const removeLocal = useNotesStore((s) => s.removeLocal);
   const upsertLocal = useNotesStore((s) => s.upsertLocal);
   const upsertFolder = useNotesStore((s) => s.upsertFolder);
@@ -222,6 +229,13 @@ export function Sidebar({ onCollapse }: { onCollapse: () => void }) {
             label="All notes"
             active={location.pathname === "/all-notes"}
             count={notes.length}
+          />
+          <NavItem
+            to="/actions"
+            icon={ListChecks}
+            label="Action items"
+            active={location.pathname === "/actions"}
+            count={actionCount}
           />
           {/* Chat sits directly under "All notes" — both are library-level
               destinations, so they belong on the same tier (#95). */}

@@ -1100,6 +1100,11 @@ export function onTranscriptReplaced(cb: (e: TranscriptEvent) => void): Promise<
 export function onSummary(cb: (e: SummaryEvent) => void): Promise<UnlistenFn> {
   return listen<SummaryEvent>("summary_ready", (e) => cb(e.payload));
 }
+/** The live call card's running list, emitted every couple of minutes. */
+export type LiveNotesEvent = { noteId: string; actions: string[]; decisions: string[] };
+export function onLiveNotes(cb: (e: LiveNotesEvent) => void): Promise<UnlistenFn> {
+  return listen<LiveNotesEvent>("live_notes", (e) => cb(e.payload));
+}
 export function onSummaryThinkingDelta(cb: (e: StreamDeltaEvent) => void): Promise<UnlistenFn> {
   return listen<StreamDeltaEvent>("summary_thinking_delta", (e) => cb(e.payload));
 }

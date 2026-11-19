@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import { ipc, onRecordingDiagnostic, onRecordingError, onRecordingStatus, onSummary, onSummaryStatus, onTitleStatus, onTranscribeStatus, onDiarizeStatus, onTranscript, onTranscriptReplaced, onVoiceLearned, onNotesChanged, onSyncStatus, onSyncConflict, onLocalWhisperProgress, onLocalWhisperDownloadError, type Client, type Folder, type Note, type RecordingDiagnostic, type RecordingStatus, type Step } from "./ipc";
+import { ipc, onRecordingDiagnostic, onRecordingError, onRecordingStatus, onSummary, onSummaryStatus, onTitleStatus, onTranscribeStatus, onDiarizeStatus, onTranscript, onTranscriptReplaced, onVoiceLearned, onNotesChanged, onSyncStatus, onSyncConflict, onLocalWhisperProgress, onLocalWhisperDownloadError, onLiveNotes, type Client, type Folder, type Note, type RecordingDiagnostic, type RecordingStatus, type Step } from "./ipc";
 import { useCloudStore } from "./cloud";
+import { saveLiveNotes } from "./actionItems";
 
 type NotesState = {
   notes: Note[];
@@ -381,6 +382,12 @@ export function bindBackendListeners() {
     useRecordingStore.getState().pushFlash(`Eardrop will recognise ${name}'s voice in your next calls.`),
   );
   onSummary(({ noteId, summary }) => useNotesStore.getState().setSummary(noteId, summary));
+  // The live card's last look is the best action-item list a call produces.
+  // Persist it here, in the main window's store, so the inbox survives the
+  // live window closing (and the app restarting).
+  onLiveNotes((e) => saveLiveNotes(e.noteId, e.actions, e.decisions)).catch((err) =>
+    console.warn("live notes listener", err),
+  );
   onRecordingStatus((s) => {
     // Update the audio-warning bookkeeping BEFORE setStatus — syncAudioWatch
     // compares against the *previous* status to tell a new recording apart from
