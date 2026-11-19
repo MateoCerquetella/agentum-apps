@@ -56,6 +56,25 @@ describe("the note's context panel", () => {
   });
 });
 
+describe("a note with a recording", () => {
+  it("opens the panel even after the user closed it on a previous note", async () => {
+    localStorage.setItem("eardrop.panelOpen", "false");
+    const note = makeNote({
+      id: "n1",
+      title: "Recorded note",
+      transcript: "You: hello\nBerni: hi",
+      summary: "They said hello.",
+    });
+    renderApp(`/note/n1`, {
+      notes_list: () => [note],
+      notes_get: () => note,
+      note_timeline: () => [],
+    });
+    expect(await toggle()).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Transcript" })).toBeTruthy();
+  });
+});
+
 describe("the context panel's window cap", () => {
   it("gives way to the body column on a narrow window, keeping the saved width", async () => {
     // 900px of columns leaves the panel 900 - BODY_MIN (420) = 480px.

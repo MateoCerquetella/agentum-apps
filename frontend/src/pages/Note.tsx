@@ -390,6 +390,20 @@ export function Note() {
   useEffect(() => {
     setPanelOpen(readPanelOpen());
   }, [id]);
+  // A recorded note is a recap before it is a blank page: if the panel was
+  // closed on some earlier note, opening this one still shows the summary and
+  // transcript. Once the user closes it on this note, the ref stops the panel
+  // from reopening on the next transcript delta.
+  const autoPanelFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!draft || autoPanelFor.current === draft.id) return;
+    if (!draft.transcript.trim() && !draft.summary.trim()) return;
+    if (!panelOpen) {
+      setPanelOpen(true);
+      writePanelOpen(true);
+    }
+    autoPanelFor.current = draft.id;
+  }, [draft, panelOpen]);
   const [activeTab, setActiveTab] = useState<"summary" | "transcript" | "chat">("summary");
   // Chat session chrome for the panel header (issue #62). ChatPanel owns all
   // chat state and publishes this projection up; the header's +/history buttons
