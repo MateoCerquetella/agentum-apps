@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, ListChecks, Plus, Sparkles } from "lucide-react";
+import { ArrowRight, ListChecks, Mic, Plus, Sparkles } from "lucide-react";
 import { ipc } from "../lib/ipc";
-import { useNotesStore } from "../lib/store";
+import { useNotesStore, useRecordingStore } from "../lib/store";
 import { NemotronOffer } from "../components/NemotronOffer";
 import { ReleaseNotes } from "../components/ReleaseNotes";
 import {
@@ -13,6 +13,7 @@ import {
   type ActionItem,
 } from "../lib/actionItems";
 import { noteExcerpt } from "../lib/noteList";
+import { startRecording } from "../lib/startRecording";
 import { formatDateChip, toTimeInput } from "../lib/noteDate";
 import { ActionCheckbox } from "../components/ActionCheckbox";
 import { cn } from "../lib/cn";
@@ -26,6 +27,9 @@ export function Home() {
   const notes = useNotesStore((s) => s.notes);
   const recorded = useNotesStore((s) => s.recordedNoteIds);
   const loaded = useNotesStore((s) => s.loaded);
+  const phase = useRecordingStore((s) => s.status.phase);
+  const liveNoteId = useRecordingStore((s) => s.status.noteId);
+  const live = phase !== "idle";
   useActionItemsVersion();
 
   const sorted = useMemo(
@@ -65,6 +69,23 @@ export function Home() {
     navigate(`/note/${note.id}`);
   }
 
+  async function record() {
+    // A capture already running is the more useful destination, not a second
+    // note that would fail to start.
+    if (live) {
+      if (liveNoteId) navigate(`/note/${liveNoteId}`);
+      return;
+    }
+    try {
+      const note = await ipc.createNote();
+      useNotesStore.getState().upsertLocal(note);
+      navigate(`/note/${note.id}`);
+      await startRecording(note.id);
+    } catch (e) {
+      useRecordingStore.getState().pushError({ noteId: null, message: String(e) });
+    }
+  }
+
   return (
     <div className="h-full overflow-y-auto">
       <div className="home-content">
@@ -82,10 +103,20 @@ export function Home() {
           <p className="text-sm text-[var(--color-text-muted)] tabular-nums">
             {notesLabel}, {notes.filter((n) => n.summary.trim()).length} summarized
           </p>
-          <button onClick={newNote} className="nd-btn nd-btn-primary no-drag mt-1">
-            <Plus size={15} strokeWidth={1.8} />
-            New note
-          </button>
+          <div className="flex items-center gap-2 mt-1">
+            <button
+              onClick={record}
+              disabled={live && !liveNoteId}
+              className="nd-btn nd-btn-primary no-drag"
+            >
+              <Mic size={15} strokeWidth={1.8} />
+              {live ? "Open live note" : "Record"}
+            </button>
+            <button onClick={newNote} className="nd-btn no-drag">
+              <Plus size={15} strokeWidth={1.8} />
+              New note
+            </button>
+          </div>
         </div>
 
         {loaded && (

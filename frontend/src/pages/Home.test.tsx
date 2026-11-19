@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { Home } from "./Home";
-import { useNotesStore } from "../lib/store";
+import { useNotesStore, useRecordingStore } from "../lib/store";
 import type { Note } from "../lib/ipc";
 
 function note(overrides: Partial<Note> = {}): Note {
@@ -33,6 +33,7 @@ function note(overrides: Partial<Note> = {}): Note {
 beforeEach(() => {
   localStorage.clear();
   useNotesStore.setState({ notes: [], loaded: true, recordedNoteIds: new Set() });
+  useRecordingStore.setState({ status: { noteId: null, phase: "idle" } });
 });
 
 describe("Home dashboard", () => {
@@ -52,6 +53,17 @@ describe("Home dashboard", () => {
     expect(screen.getAllByText("Ana sends the deck").length).toBeGreaterThan(0);
     expect(screen.getByText("This week")).toBeTruthy();
     expect(screen.getByText("1 note, 1 summarized")).toBeTruthy();
+  });
+
+  it("offers the running capture instead of starting a second one", () => {
+    useRecordingStore.setState({ status: { noteId: "live-1", phase: "recording" } });
+    render(
+      <MemoryRouter>
+        <Home />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: "Open live note" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Record" })).toBeNull();
   });
 
   it("says so when today has no meetings", () => {
