@@ -519,6 +519,8 @@ where
             commands::note_audio_export_info,
             commands::export_note_audio,
             commands::rediarize_note,
+            commands::dashboard_cached,
+            commands::dashboard_digest,
             commands::summary_prompts_list,
             commands::summary_prompts_create,
             commands::summary_prompts_update,

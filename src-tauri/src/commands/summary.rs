@@ -149,6 +149,32 @@ pub(super) fn summary_provider_id(
         .ok_or_else(|| anyhow::anyhow!("unknown summary provider “{provider}” — pick one in Settings"))
 }
 
+/// The user's local OpenAI-compatible server, regardless of what the note's
+/// summary provider is. The dashboard is explicitly a local-model surface: it
+/// reads the week's summaries and should not spend a cloud key on them.
+pub(super) fn resolve_local_provider(conn: &rusqlite::Connection) -> anyhow::Result<ResolvedProvider> {
+    let base_url = db::get_setting(conn, "local_llm_base_url")?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_LOCAL_LLM_BASE_URL.to_string());
+    let model = db::get_setting(conn, "local_llm_model")?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("local LLM model not configured — pick one in Settings"))?;
+    let think = db::get_setting(conn, "local_llm_think")?
+        .map(|s| s.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    eprintln!("[llm] resolved local dashboard: url={base_url} model={model} think={think}");
+    Ok(ResolvedProvider {
+        provider: ProviderId::Local,
+        base_url,
+        api_key: "eardrop-local".into(),
+        model,
+        think,
+        copilot: None,
+    })
+}
+
 pub(super) fn resolve_provider(
     conn: &rusqlite::Connection,
     note: &Note,
@@ -156,30 +182,7 @@ pub(super) fn resolve_provider(
 ) -> anyhow::Result<ResolvedProvider> {
     let id = summary_provider_id(conn, note)?;
     match id {
-        ProviderId::Local => {
-            let base_url = db::get_setting(conn, "local_llm_base_url")?
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| DEFAULT_LOCAL_LLM_BASE_URL.to_string());
-            let model = db::get_setting(conn, "local_llm_model")?
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| anyhow::anyhow!(
-                    "local LLM model not configured — pick one in Settings"
-                ))?;
-            let think = db::get_setting(conn, "local_llm_think")?
-                .map(|s| s.trim().eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
-            eprintln!("[llm] resolved local: url={base_url} model={model} think={think}");
-            Ok(ResolvedProvider {
-                provider: id,
-                base_url,
-                api_key: "eardrop-local".into(),
-                model,
-                think,
-                copilot: None,
-            })
-        }
+        ProviderId::Local => resolve_local_provider(conn),
         ProviderId::OpenAi => {
             let api_key = api_key
                 .filter(|s| !s.is_empty())

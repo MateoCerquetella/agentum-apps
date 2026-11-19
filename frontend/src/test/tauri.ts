@@ -28,6 +28,10 @@ export function mockTauri(
         const key = (args as { key?: string } | undefined)?.key;
         return key === "onboarding_completed" ? "true" : null;
       }
+      case "dashboard_cached":
+        return null;
+      case "dashboard_digest":
+        return null;
       case "notes_list":
       case "notes_list_trash":
       case "folders_list":

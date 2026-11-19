@@ -89,6 +89,51 @@ export type Note = {
   client_id?: string | null;
 };
 
+/** The local model's weekly brief for Home. Counts are deterministic; the
+ *  narrative, themes, loops and decisions come from the model. */
+export type Dashboard = {
+  generatedAt: number;
+  model: string;
+  cached: boolean;
+  stale: boolean;
+  available: boolean;
+  error: string | null;
+  headline: string;
+  brief: string;
+  focus: string;
+  themes: DashboardTheme[];
+  openLoops: DashboardLink[];
+  decisions: DashboardLink[];
+  people: DashboardPerson[];
+  stats: DashboardStats;
+  days: DashboardDay[];
+};
+
+export type DashboardTheme = {
+  name: string;
+  summary: string;
+  noteIds: string[];
+};
+
+export type DashboardLink = {
+  text: string;
+  noteId: string | null;
+  noteTitle: string | null;
+};
+
+export type DashboardPerson = { name: string; turns: number };
+
+export type DashboardStats = {
+  notes: number;
+  meetings: number;
+  hours: number;
+  people: number;
+  openLoops: number;
+  decisions: number;
+};
+
+export type DashboardDay = { date: string; meetings: number };
+
 export type NoteRevision = {
   id: string;
   note_id: string;
@@ -720,6 +765,11 @@ export const ipc = {
   // title is deliberately left as it was.
   noteGenerateTitle: (noteId: string, force: boolean) =>
     invoke<string | null>("note_generate_title", { noteId, force }),
+  // Home's weekly brief. Cached is instant; digest may take a local model a
+  // minute or two, and returns the last good brief with `error` when it can't
+  // run rather than rejecting.
+  dashboardCached: () => invoke<Dashboard | null>("dashboard_cached"),
+  dashboardDigest: (force = false) => invoke<Dashboard>("dashboard_digest", { force }),
 
   // AI chat over a single Note (issue #46). `chatSend` runs one grounded,
   // streamed completion — the answer arrives via chat_* events, so the
