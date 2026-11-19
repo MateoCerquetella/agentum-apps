@@ -42,16 +42,15 @@ function dashboard(overrides: Partial<Dashboard> = {}): Dashboard {
     headline: "Shipping the dashboard",
     brief: "You spent the week turning meeting notes into a dashboard.",
     focus: "Pick a calendar provider and wire the feed.",
-    themes: [
-      { name: "Dashboard", summary: "A local-model brief over the week.", noteIds: ["note-1"] },
-    ],
-    openLoops: [{ text: "Pick a calendar provider", noteId: "note-1", noteTitle: "Weekly sync" }],
-    decisions: [{ text: "Use the local model", noteId: "note-1", noteTitle: "Weekly sync" }],
-    people: [{ name: "Berni", turns: 12 }],
-    stats: { notes: 1, meetings: 1, hours: 1.5, people: 1, openLoops: 1, decisions: 1 },
+    stats: { notes: 1, meetings: 1, hours: 1.5, people: 1 },
     days: Array.from({ length: 7 }, (_, i) => ({
       date: `2026-11-${String(12 + i).padStart(2, "0")}`,
       meetings: i === 6 ? 1 : 0,
+      hours: i === 6 ? 1.5 : 0,
+    })),
+    hoursByHour: Array.from({ length: 24 }, (_, hour) => ({
+      hour,
+      meetings: hour === 18 ? 1 : 0,
     })),
     ...overrides,
   };
@@ -80,18 +79,19 @@ describe("Home dashboard", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText("Shipping the dashboard")).toBeTruthy();
-    expect(screen.getByText("Dashboard")).toBeTruthy();
-    expect(screen.getByText("Pick a calendar provider")).toBeTruthy();
-    expect(screen.getByText("Berni")).toBeTruthy();
-    expect(screen.getByText("Use the local model")).toBeTruthy();
     expect(screen.getByText("Catch up")).toBeTruthy();
+    expect(screen.getByText("Meetings per day")).toBeTruthy();
+    expect(screen.getByText("Hours recorded")).toBeTruthy();
+    expect(screen.getByText("When you meet")).toBeTruthy();
+    expect(screen.getAllByText("Action items").length).toBeGreaterThan(0);
+    expect(screen.getByText("Ana sends the deck")).toBeTruthy();
     expect(screen.getAllByText("Weekly sync").length).toBeGreaterThan(0);
   });
 
   it("says so when today has no meetings", async () => {
     mockTauri({
       dashboard_cached: () => null,
-      dashboard_digest: () => dashboard({ themes: [], openLoops: [], decisions: [], people: [] }),
+      dashboard_digest: () => dashboard(),
     });
     useNotesStore.setState({ notes: [], loaded: true, recordedNoteIds: new Set() });
     render(
@@ -99,9 +99,7 @@ describe("Home dashboard", () => {
         <Home />
       </MemoryRouter>,
     );
-    expect(
-      await screen.findByText("No meetings today. Eardrop records automatically when a call starts."),
-    ).toBeTruthy();
+    expect(await screen.findByText("Nothing open.")).toBeTruthy();
   });
 
   it("offers the running capture instead of starting a second one", () => {

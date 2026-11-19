@@ -89,8 +89,8 @@ export type Note = {
   client_id?: string | null;
 };
 
-/** The local model's weekly brief for Home. Counts are deterministic; the
- *  narrative, themes, loops and decisions come from the model. */
+/** The local model's weekly brief for Home. The text comes from the model;
+ *  the stats and the two charts are computed from the notes and sessions. */
 export type Dashboard = {
   generatedAt: number;
   model: string;
@@ -101,38 +101,21 @@ export type Dashboard = {
   headline: string;
   brief: string;
   focus: string;
-  themes: DashboardTheme[];
-  openLoops: DashboardLink[];
-  decisions: DashboardLink[];
-  people: DashboardPerson[];
   stats: DashboardStats;
   days: DashboardDay[];
+  hoursByHour: DashboardHour[];
 };
-
-export type DashboardTheme = {
-  name: string;
-  summary: string;
-  noteIds: string[];
-};
-
-export type DashboardLink = {
-  text: string;
-  noteId: string | null;
-  noteTitle: string | null;
-};
-
-export type DashboardPerson = { name: string; turns: number };
 
 export type DashboardStats = {
   notes: number;
   meetings: number;
   hours: number;
   people: number;
-  openLoops: number;
-  decisions: number;
 };
 
-export type DashboardDay = { date: string; meetings: number };
+export type DashboardDay = { date: string; meetings: number; hours: number };
+
+export type DashboardHour = { hour: number; meetings: number };
 
 export type NoteRevision = {
   id: string;

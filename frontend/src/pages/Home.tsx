@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Mic, Plus } from "lucide-react";
 import { ipc, type Dashboard } from "../lib/ipc";
 import { useNotesStore, useRecordingStore } from "../lib/store";
@@ -55,10 +55,6 @@ export function Home() {
     void load(false);
   }, [load]);
 
-  const today = useMemo(() => {
-    const sorted = [...notes].sort((a, b) => b.created_at - a.created_at);
-    return sorted.filter((n) => isToday(n.created_at));
-  }, [notes]);
   const weekMeetings = useMemo(() => {
     const cutoff = Date.now() - 7 * 86_400_000;
     return notes.filter(
@@ -67,7 +63,9 @@ export function Home() {
   }, [notes]);
   // The parser reads the checked state from local storage; the version hook
   // above is what makes a checkbox change re-render this page.
-  const openActions = collectActionItems(notes).filter((item) => !item.done);
+  const allActions = collectActionItems(notes);
+  const openActions = allActions.filter((item) => !item.done);
+  const doneCount = allActions.length - openActions.length;
 
   const stats = dashboard?.stats;
   const meetings = stats?.meetings ?? weekMeetings;
@@ -134,36 +132,16 @@ export function Home() {
           loading={loading}
           error={error}
           notes={notes}
-          today={today}
           openActions={openActions}
+          doneCount={doneCount}
           weekMeetings={weekMeetings}
           onRegenerate={() => void load(true)}
         />
-
-        {notes.length > 0 && (
-          <p className="text-[11px] text-[var(--color-text-disabled)]">
-            The brief is written by your local model from the last seven days of recaps.{" "}
-            <Link to="/all-notes" className="hover:text-[var(--color-text-muted)] hover:underline">
-              Browse every note
-            </Link>
-            .
-          </p>
-        )}
 
         <NemotronOffer />
         <ReleaseNotes />
       </div>
     </div>
-  );
-}
-
-function isToday(ts: number): boolean {
-  const d = new Date(ts);
-  const now = new Date();
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
   );
 }
 
