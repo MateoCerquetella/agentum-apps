@@ -13,7 +13,13 @@ cleanup() {
     wait "$pid" 2>/dev/null || true
   fi
   if [[ -n "$mounted" ]]; then
-    hdiutil detach "$mount" >/dev/null
+    # The image can stay busy for a moment after the app quits: retry, then force. Never let the
+    # cleanup fail a test that passed.
+    for _ in 1 2 3 4 5; do
+      hdiutil detach "$mount" >/dev/null 2>&1 && return 0
+      sleep 2
+    done
+    hdiutil detach -force "$mount" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
