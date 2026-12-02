@@ -41,6 +41,24 @@ describe("the webhook switch", () => {
   });
 });
 
+describe("sending each note by itself", () => {
+  it("is offered only once the webhook is on, and off out of the box", async () => {
+    renderRows(false);
+    expect(screen.queryByRole("switch", { name: "Send each note by itself" })).toBeNull();
+    renderRows(true, { webhook_get_endpoint: () => SAVED });
+    expect(screen.getByRole("switch", { name: "Send each note by itself" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
+
+  it("persists the choice as the string the backend reads", async () => {
+    const { update } = renderRows(true, { webhook_get_endpoint: () => SAVED });
+    await userEvent.click(screen.getByRole("switch", { name: "Send each note by itself" }));
+    expect(update).toHaveBeenCalledWith("webhook_auto", "true");
+  });
+});
+
 describe("the webhook endpoint", () => {
   it("shows the saved URL and header names, and never a header's value", async () => {
     renderRows(true, { webhook_get_endpoint: () => SAVED });

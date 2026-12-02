@@ -101,6 +101,8 @@ jobs:
         working-directory: apps/eardrop/frontend
       - name: Build the sidecars
         run: scripts/build-linux-sidecars.sh
+      - name: Test the webhook (what syncs notes to Agentum)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib webhook
       - name: Build the app
         run: frontend/node_modules/.bin/tauri build --ci --bundles appimage -- --no-default-features --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
