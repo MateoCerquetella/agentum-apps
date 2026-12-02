@@ -76,9 +76,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: |
           sudo apt-get update
+          # The GStreamer plugins (not their -dev headers, which clash with the runner's libunwind)
+          # are what the AppImage bundles so recordings play back.
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
-            patchelf cmake libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good
+            patchelf cmake gstreamer1.0-plugins-base gstreamer1.0-plugins-good
       - name: Pin linuxdeploy's AppImage plugin
         # Tauri otherwise downloads the plugin's moving "continuous" build.
         run: |
