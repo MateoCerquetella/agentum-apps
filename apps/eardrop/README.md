@@ -3,7 +3,7 @@
 Meeting notes that hear the call, know who said what, and never leave your
 computer. Eardrop runs on Linux and macOS.
 
-Created by **Mateo Cerquetella**.
+Created by **Mateo Cerquetella**, based on [Humla](https://github.com/michaelwilhelmsen/humla) by Michael Mehlum Wilhelmsen (MIT).
 
 It records your microphone and the call's audio as two tracks and transcribes
 them on your own machine while you talk. After you stop, it works out who said
