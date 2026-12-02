@@ -5,3 +5,6 @@ node_modules/
 .syncthing.*
 .stfolder
 .stversions
+/apps/floatnote/dist/
+/apps/floatnote/gen/
+/apps/floatnote/target/

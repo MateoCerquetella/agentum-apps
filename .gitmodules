@@ -1,0 +1,4 @@
+[submodule "agentum"]
+	path = agentum
+	url = https://github.com/MateoCerquetella/agentum
+	shallow = true

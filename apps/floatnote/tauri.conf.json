@@ -5,37 +5,50 @@
   "identifier": "dev.agentum.floatnote",
   "build": {
     "beforeBuildCommand": {
-      "script": "./build.sh native \"$PWD/dist\"",
-      "cwd": "web"
+      "script": "bun install --frozen-lockfile --cwd ../../agentum/plugins/floatnote/web && ../../agentum/plugins/floatnote/web/build.sh native \"$PWD/dist\"",
+      "cwd": "."
     },
-    "frontendDist": "web/dist"
+    "frontendDist": "dist"
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [{
-      "label": "main",
-      "title": "Agentum Floatnote",
-      "width": 440,
-      "height": 600,
-      "minWidth": 320,
-      "minHeight": 360,
-      "visible": false,
-      "alwaysOnTop": true,
-      "visibleOnAllWorkspaces": true,
-      "decorations": false
-    }],
+    "windows": [
+      {
+        "label": "main",
+        "title": "Agentum Floatnote",
+        "width": 440,
+        "height": 600,
+        "minWidth": 320,
+        "minHeight": 360,
+        "visible": false,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "decorations": false
+      }
+    ],
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "appimage"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns"]
+    "targets": [
+      "dmg",
+      "appimage"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.icns"
+    ]
   },
   "plugins": {
     "deep-link": {
-      "desktop": { "schemes": ["agentum-floatnote"] }
+      "desktop": {
+        "schemes": [
+          "agentum-floatnote"
+        ]
+      }
     }
   }
 }
