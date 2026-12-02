@@ -38,6 +38,9 @@ jobs:
           sudo xcode-select -s "$xcode"
           swift --version
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/eardrop/src-tauri -> target
       - run: brew list cmake >/dev/null 2>&1 || brew install cmake
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
@@ -100,6 +103,9 @@ jobs:
         working-directory: apps/eardrop/frontend
       - run: pnpm test
         working-directory: apps/eardrop/frontend
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/eardrop/src-tauri -> target
       - name: Build the sidecars
         run: scripts/build-linux-sidecars.sh
       - name: Test the webhook (what syncs notes to Agentum)

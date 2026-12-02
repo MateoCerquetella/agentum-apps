@@ -52,4 +52,8 @@ lipo -create -output "$DEST/eardrop-mcp.universal" \
 trap - EXIT
 place eardrop-mcp "$DEST/eardrop-mcp.universal"
 rm -f "$DEST/eardrop-mcp.universal"
+# eardrop-mcp is also a [[bin]] of the app, and a universal `tauri build` lipos only the main
+# binary, then copies every bin from target/universal-apple-darwin/release: put it there too.
+mkdir -p src-tauri/target/universal-apple-darwin/release
+cp "$DEST/eardrop-mcp-universal-apple-darwin" src-tauri/target/universal-apple-darwin/release/eardrop-mcp
 ls -l "$DEST"
