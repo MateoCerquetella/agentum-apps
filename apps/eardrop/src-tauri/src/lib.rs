@@ -614,6 +614,26 @@ where
         .build(tauri::generate_context!())
         .expect("error while building tauri app")
         .run(|_app_handle, event| {
+            // A stopped recording is not finished when the sidecar exits: the
+            // drain, diarize and session writes still run in the background.
+            // Closing the last window (the floating transcript is often the
+            // only one a menu-bar capture opened) used to end the process
+            // there, losing the transcript the user was waiting for. Keep the
+            // app alive until the capture slot is free, then let the next quit
+            // through.
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if let Some(state) = _app_handle.try_state::<AppState>() {
+                    let busy = {
+                        let capture = state.recording.lock();
+                        capture.starting
+                            || capture.note_id.is_some()
+                            || capture.stop != recording::StopState::None
+                    };
+                    if busy {
+                        api.prevent_exit();
+                    }
+                }
+            }
             // Bypass C++ static destructors on quit. whisper.cpp's GGML
             // Metal backend dispatches a background block during init that
             // polls via usleep; on app exit, the unique_ptr<ggml_metal_device>

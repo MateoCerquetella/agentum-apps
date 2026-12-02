@@ -69,7 +69,7 @@
 │  │SQLite(rusql)│  │ audio-capture   │  │ speaker-diarize │  │
 │  │ notes /     │  │ sidecar (Swift) │  │ sidecar (Swift) │  │
 │  │ folders /   │  │ AVAudioEngine + │  │ FluidAudio      │  │
-│  │ settings    │  │ ScreenCaptureKit│  │ (CoreML / ANE)  │  │
+│  │ settings    │  │ Core Audio taps │  │ (CoreML / ANE)  │  │
 │  └─────────────┘  └─────────────────┘  └─────────────────┘  │
 │                                                             │
 │  ┌─────────────────────────────────┐  ┌─────────────────┐   │
@@ -82,7 +82,7 @@
 ### Data flow during a recording
 
 1. **`recording_start`** spawns the `audio-capture` sidecar via `setsid` (sandbox-detached so TCC prompts go to *Eardrop*, not Terminal). Diarize sidecar is *not* spawned here — it runs once, after stop.
-2. **Sidecar capture** — `AVAudioEngine` (mic) + `ScreenCaptureKit` (system) feed two **independent** writer pairs. Each source has its own `ChunkWriter` (VAD-bounded WAV chunks, 1.0–15 s; rotates on 500 ms silence) and `FullRecordingWriter` (full stream → `mic-full.wav` / `sys-full.wav`). Sidecar emits `{event:"chunk", source:"mic"|"sys", path, start_ms}` on stdout, plus per-source `{event:"full_recording", source, path, duration_ms}` on shutdown. No mixer — per-chunk audio is single-source so Whisper sees clean signal regardless of overlap.
+2. **Sidecar capture** — `AVAudioEngine` (mic) + Core Audio process taps (system) feed two **independent** writer pairs. Each source has its own `ChunkWriter` (VAD-bounded WAV chunks, 1.0–15 s; rotates on 500 ms silence) and `FullRecordingWriter` (full stream → `mic-full.wav` / `sys-full.wav`). Sidecar emits `{event:"chunk", source:"mic"|"sys", path, start_ms}` on stdout, plus per-source `{event:"full_recording", source, path, duration_ms}` on shutdown. No mixer — per-chunk audio is single-source so Whisper sees clean signal regardless of overlap.
 3. **Rust reader thread** parses each `chunk` event and spawns `transcribe_chunk(source, …)` on a tokio task tracked in `LiveCapture.inflight`, against the capture's **`CaptureSink`** — which owns the rolling context a chunk decodes with, the `chunk_log` it lands in, and whether `note.transcript` moves as it arrives (`SinkMode::Live` / `Deferred` / `Replay`). Concurrent chunks serialise on `transcribe_gate` so each one's `prior_context` sees a fresh trail snapshot. With **Transcribe manually** on (#146) the sink is `Deferred`: the chunk WAV is deleted as it arrives and nothing is dispatched.
 4. **`transcribe_chunk`**:
    1. Resolve language (`note.language || global`) and provider config (`read_transcribe_config(state).resolve(&language)` — picks per-language override if any, else default).
@@ -173,7 +173,7 @@ Two Swift Package binaries that run alongside the Tauri main process. Both bundl
 
 #### `audio-capture/` — recording
 
-- **AVFoundation** for mic, **ScreenCaptureKit** for system audio.
+- **AVFoundation** for mic, **Core Audio process taps** for system audio on macOS 14.2+ (ScreenCaptureKit only as the 13–14.1 fallback).
 - **Hidden from Dock** via `NSApplication.shared.setActivationPolicy(.prohibited)`.
 - Built via `scripts/build-sidecar.sh`. Binary cached via SHA-256 stamp at `src-tauri/binaries/.audio-capture-<triple>.stamp` (override with `FORCE_SIDECAR_REBUILD=1`).
 - **Parent-death watchdog** — polls `getppid()` every 2 s; exits if it sees PID 1 (reparented to launchd). Combined with the `setsid` detach in `recording_start`, this prevents zombie sidecars after dev reloads / crashes.
@@ -204,8 +204,8 @@ Two Swift Package binaries that run alongside the Tauri main process. Both bundl
 
 ## macOS specifics
 
-- **Bundle id** `so.eardrop.app`. Stable Developer ID signature → TCC permissions (Microphone / Screen Recording) persist across rebuilds.
-- **Entitlements** (`src-tauri/entitlements.plist`) — mic input, network client, screen capture usage description, no app-sandbox.
+- **Bundle id** `so.eardrop.app`. Stable code signature → TCC permissions (Microphone / System Audio Recording) persist across rebuilds.
+- **Entitlements** (`src-tauri/entitlements.plist`) — mic input, network client, system-audio and screen-capture usage descriptions, no app-sandbox.
 - **Notifications go through UserNotifications, and need the user's permission** (#91, #85) — tauri-plugin-notification's desktop permission check is a stub that always answers granted, and its banner is `NSUserNotification` (deprecated since macOS 11, with an open macOS 26 hang in `mac-notification-sys`), so `notifications/` reads, requests and posts in-process through UserNotifications (permission belongs to the app bundle, so not through the sidecar). It is offered in onboarding's permissions step (optional, never gating Continue, and never holding the microphone row while macOS waits for an answer) and in Settings → Recording → Permissions, beside the microphone and screen. macOS refuses a post from an app it hasn't asked, and doesn't ask then, so a notification posted while nothing has been answered asks first and goes out only if the user allows it; that is also how an install that finished onboarding before #91 gets asked. Notifications decided meanwhile wait for that answer rather than raising a prompt of their own. Outside an `.app` bundle nothing touches UserNotifications, which raises in a bare `tauri dev` binary: notifications there are the plugin's plain banner (macOS shows it as Terminal's), with no buttons and no clicks, so **buttons and clicks can only be checked in a built `.app`**.
 - **Tauri webview limitation** — `window.prompt` / `confirm` / `alert` are blocked by the Tauri webview to avoid main-thread deadlock. Use inline input UIs (folder creation in Sidebar + Note's FolderPicker, etc.).
 

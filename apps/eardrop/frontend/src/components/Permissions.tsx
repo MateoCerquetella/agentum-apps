@@ -3,13 +3,14 @@ import { ipc, type PermissionKind, type PermissionStatus, type PermissionsStatus
 
 const LABEL: Record<PermissionKind, string> = {
   microphone: "Microphone",
-  screen: "Screen Recording",
+  screen: "System audio",
   notifications: "Notifications",
 };
 
 const HELP: Record<PermissionKind, string> = {
   microphone: "Required to record your voice.",
-  screen: "Required to capture system audio (the other side of meetings).",
+  screen:
+    "Required to capture the other side of meetings. macOS calls this System Audio Recording; Eardrop never records your screen.",
   notifications:
     "Lets Eardrop tell you when a recording started from the menu bar or a link begins, is saved, or can't start.",
 };
@@ -62,9 +63,9 @@ export function Permissions() {
     try {
       const s = await ipc.permissionsRequest(kind);
       setStatus(s);
-      // Screen recording adds the app to the privacy list on request, but it
-      // can't be granted programmatically — open System Settings so the user
-      // can toggle the switch.
+      // System audio adds the app to the privacy list on request, but it can't
+      // be granted programmatically — open System Settings so the user can
+      // toggle the switch.
       if (kind === "screen" && s.screen !== "granted") {
         await ipc.permissionsOpenSettings("screen");
       }
@@ -85,10 +86,9 @@ export function Permissions() {
     <div className="flex flex-col gap-3">
       {(["microphone", "screen", "notifications"] as PermissionKind[]).map((kind) => {
         const s = statusLabel(status[kind]);
-        // Microphone can be prompted only when it's "not_determined". Screen
-        // Recording always reports "denied" until CGRequestScreenCaptureAccess
-        // has been called once — which is the call that adds the app to the
-        // System Settings list. So allow Request whenever screen isn't granted.
+        // Microphone can be prompted only when it's "not_determined". System
+        // audio can be requested while it isn't granted, which is also what
+        // registers Eardrop in the System Settings list on a fresh install.
         const showRequest =
           status[kind] === "not_determined" ||
           (kind === "screen" && status[kind] !== "granted");
@@ -148,7 +148,7 @@ export function Permissions() {
         );
       })}
       <p className="text-xs text-[var(--color-text-muted)] mt-1">
-        After enabling Screen Recording in System Settings, you must restart the app for the change to take effect.
+        After enabling System audio in System Settings, you may need to restart the app for the change to take effect.
       </p>
     </div>
   );

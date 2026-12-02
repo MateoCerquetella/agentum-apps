@@ -2745,7 +2745,7 @@ pub async fn recording_start(
         }
         if p.screen != "granted" {
             emit_error(&app, Some(&note_id),
-                "Screen Recording not granted — only your microphone will be captured. Grant in Settings → Permissions and restart for the full meeting transcript.");
+                "System audio not granted — only your microphone will be captured. Grant it in Settings → Permissions and restart for the full meeting transcript.");
         }
     }
 
@@ -2781,7 +2781,7 @@ pub async fn recording_start(
     cmd.stderr(Stdio::piped());
     cmd.kill_on_drop(true);
     // Detach the child into a new session so macOS TCC doesn't tie its
-    // microphone / screen-recording authorization to the parent dev binary.
+    // microphone / system-audio authorization to the parent dev binary.
     // Without this, the sidecar inherits the parent's TCC "responsible process"
     // and is silently denied even though its own binary is granted.
     #[cfg(unix)]

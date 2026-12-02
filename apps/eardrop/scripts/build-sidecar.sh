@@ -2,7 +2,7 @@
 # Build the Swift audio-capture sidecar and place it where Tauri expects.
 # Skips the rebuild when nothing in audio-capture/ has changed — re-signing
 # the binary on every dev launch invalidates the macOS TCC entry, forcing
-# the user to re-grant Screen Recording / Microphone access each rebuild.
+# the user to re-grant System Audio Recording / Microphone access each rebuild.
 # Override the cache with FORCE_SIDECAR_REBUILD=1.
 #
 # Signs with the Developer ID identity from src-tauri/tauri.conf.json

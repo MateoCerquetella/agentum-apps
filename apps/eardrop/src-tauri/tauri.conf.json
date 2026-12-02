@@ -50,7 +50,8 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0",
-      "entitlements": "entitlements.plist"
+      "entitlements": "entitlements.plist",
+      "signingIdentity": "Apple Development: Mateo Cerquetella (KV55ASG29K)"
     },
     "externalBin": [
       "binaries/audio-capture",

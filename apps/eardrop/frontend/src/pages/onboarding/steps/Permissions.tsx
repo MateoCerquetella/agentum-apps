@@ -1,10 +1,11 @@
 // Step 2 — Permissions (design/ONBOARDING.md § 2). The microphone gates
 // Continue; system audio and notifications are optional and never block it.
-// Screen Recording has no prompt of its own (request registers the app, then
-// System Settings opens and a focus re-poll picks up the switch), and a grant
-// made during this run only works after a relaunch through `ipc.relaunchApp`,
-// which brings the app back where the Tauri process plugin's would not. The
-// notifications prompt waits for an answer, so asking never holds the rest.
+// System Audio Recording has no prompt of its own on macOS 26 (request
+// registers the app, then System Settings opens and a focus re-poll picks up
+// the switch), and a grant made during this run only works after a relaunch
+// through `ipc.relaunchApp`, which brings the app back where the Tauri process
+// plugin's would not. The notifications prompt waits for an answer, so asking
+// never holds the rest.
 import { useEffect, useRef, useState } from "react";
 import { ShieldCheck, Mic, MonitorSpeaker, Bell, RotateCw, ArrowRight } from "lucide-react";
 import { ipc, type PermissionStatus, type PermissionsStatus } from "../../../lib/ipc";
@@ -117,9 +118,9 @@ export function PermissionsStep({ ctx }: { ctx: StepContext }) {
   async function enableScreen() {
     setBusy("screen");
     try {
-      // Requesting registers the app in the Screen Recording list (it can't be
-      // granted programmatically), then we open System Settings so the user can
-      // flip the switch. Returning fires the focus re-poll above.
+      // Requesting registers the app in the System Audio Recording list (it
+      // can't be granted programmatically), then we open System Settings so
+      // the user can flip the switch. Returning fires the focus re-poll above.
       const s = await ipc.permissionsRequest("screen");
       setStatus(s);
       if (s.screen !== "granted") {
@@ -246,9 +247,9 @@ export function PermissionsStep({ ctx }: { ctx: StepContext }) {
                 <StatusPill status={status.screen} />
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-text-muted)]">
-                macOS bundles system-audio capture under "Screen Recording."
-                Eardrop uses it to hear the other side of your calls — it never
-                captures your screen.
+                macOS calls this "System Audio Recording." Eardrop uses it to
+                hear the other side of your calls — it never captures your
+                screen.
               </p>
             </div>
             <div className="shrink-0">

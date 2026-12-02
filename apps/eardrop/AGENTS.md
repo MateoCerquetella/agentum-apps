@@ -42,7 +42,7 @@
 │  │SQLite(rusql)│  │ audio-capture   │  │ speaker-diarize │  │
 │  │ notes /     │  │ sidecar (Swift) │  │ sidecar (Swift) │  │
 │  │ folders /   │  │ AVAudioEngine + │  │ FluidAudio      │  │
-│  │ settings    │  │ ScreenCaptureKit│  │ (CoreML / ANE)  │  │
+│  │ settings    │  │ Core Audio taps │  │ (CoreML / ANE)  │  │
 │  └─────────────┘  └─────────────────┘  └─────────────────┘  │
 │                                                             │
 │  ┌─────────────────────────────────┐  ┌─────────────────┐   │
@@ -55,7 +55,7 @@
 ### Data flow during a recording
 
 1. **`recording_start`** spawns the `audio-capture` sidecar via `setsid` (sandbox-detached so TCC prompts go to *Eardrop* itself, not Terminal). The diarize sidecar is *not* spawned here — it only runs once, after stop.
-2. **Sidecar capture** — `AVAudioEngine` (mic) and `ScreenCaptureKit` (system audio) feed two **independent** writer pairs. Each source has its own `ChunkWriter` that emits VAD-bounded WAV chunks (1.0–15 s; rotates on 500 ms silence once min length reached, hard cap on max) and its own `FullRecordingWriter` that captures the full stream to `mic-full.wav` / `sys-full.wav`. Sidecar emits `{event:"chunk", source:"mic"|"sys", path, start_ms}` events on stdout, plus per-source `{event:"full_recording", source, path, duration_ms}` on shutdown. There is no mixer — the two streams never merge in the sidecar, so per-chunk audio is single-source and Whisper sees clean signal regardless of overlap between the user and the remote side.
+2. **Sidecar capture** — `AVAudioEngine` (mic) and Core Audio process taps (system audio) feed two **independent** writer pairs. Each source has its own `ChunkWriter` that emits VAD-bounded WAV chunks (1.0–15 s; rotates on 500 ms silence once min length reached, hard cap on max) and its own `FullRecordingWriter` that captures the full stream to `mic-full.wav` / `sys-full.wav`. Sidecar emits `{event:"chunk", source:"mic"|"sys", path, start_ms}` events on stdout, plus per-source `{event:"full_recording", source, path, duration_ms}` on shutdown. There is no mixer — the two streams never merge in the sidecar, so per-chunk audio is single-source and Whisper sees clean signal regardless of overlap between the user and the remote side.
 3. **Rust reader thread** parses each `chunk` event, appends a `ChunkRecord{source, path, start_ms}` to `RecordingSession.chunk_log`, and spawns `transcribe_chunk(source, …)` on a tokio task tracked in `RecordingSession.inflight`. Concurrent chunks serialise on `transcribe_gate` so each one's `initial_prompt` sees a fresh trail snapshot.
 4. **`transcribe_chunk`**:
    1. Read provider config + per-note language (`note.language || global`).
@@ -128,7 +128,7 @@ Two Swift Package binaries that run alongside the Tauri main process. Both are b
 
 #### `audio-capture/` — recording
 
-- **AVFoundation** for mic, **ScreenCaptureKit** for system audio.
+- **AVFoundation** for mic, **Core Audio process taps** for system audio on macOS 14.2+ (ScreenCaptureKit only as the 13–14.1 fallback).
 - **Hidden from Dock** via `NSApplication.shared.setActivationPolicy(.prohibited)`.
 - Built via `scripts/build-sidecar.sh`. Binary cached via SHA-256 stamp at `src-tauri/binaries/.audio-capture-<triple>.stamp` (override with `FORCE_SIDECAR_REBUILD=1`).
 - **Parent-death watchdog** — polls `getppid()` every 2 s; exits if it sees PID 1 (reparented to launchd). Combined with the `setsid` detach in `recording_start`, this prevents zombie sidecars after dev reloads / app crashes.
@@ -149,7 +149,7 @@ Two Swift Package binaries that run alongside the Tauri main process. Both are b
 ## macOS specifics
 
 - **Bundle id** `so.eardrop.app` — TCC keys on this. Pre-rename `com.notes-app.local` permissions don't transfer.
-- **Entitlements** (`src-tauri/entitlements.plist`) — mic input, network client, screen capture usage description, no app-sandbox.
+- **Entitlements** (`src-tauri/entitlements.plist`) — mic input, network client, system-audio and screen-capture usage descriptions, no app-sandbox.
 - **TCC pain point** — every rebuild that re-signs the sidecar invalidates the trusted-binary entry. Fix: the stamp-based cache in `build-sidecar.sh`, or graduate to notarised builds (see "Deferred: notarised distribution" below).
 - **Tauri webview limitation** — `window.prompt` / `confirm` / `alert` are blocked by the Tauri webview to avoid main-thread deadlock. We use inline input UIs everywhere (folder creation in Sidebar + Note's FolderPicker).
 
@@ -180,7 +180,7 @@ DMG output lands in `src-tauri/target/release/bundle/dmg/`. Currently ad-hoc sig
 
 Builds are signed with the **Developer ID Application: MICHAEL MEHLUM WILHELMSEN (NBUP88JQ35)** identity (configured in `src-tauri/tauri.conf.json` under `bundle.macOS.signingIdentity`). The Swift sidecar gets the same Developer ID + hardened runtime + `src-tauri/sidecar.entitlements` (mic input).
 
-Stable Developer ID signature means **TCC permissions persist across rebuilds** — Microphone / Screen Recording grants stay valid as long as the cert is the same.
+Stable code signature means **TCC permissions persist across rebuilds** — Microphone / System Audio Recording grants stay valid as long as the cert is the same.
 
 ### Notarisation
 

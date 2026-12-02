@@ -1,4 +1,4 @@
-//! macOS permission commands: the microphone and screen recording through the
+//! macOS permission commands: the microphone and system audio through the
 //! audio-capture sidecar, notifications in this process
 //! (`crate::notifications`), plus a deep-link into System Settings.
 
@@ -17,6 +17,17 @@ pub struct PermissionsStatus {
 }
 
 pub(crate) async fn run_sidecar_cmd(app: &AppHandle, mode: &str) -> Result<String, String> {
+    run_sidecar_cmd_with_timeout(app, mode, 3).await
+}
+
+/// The microphone and System Audio prompts wait for the user to answer, which
+/// can legitimately take minutes. `status` must stay on a short leash, but a
+/// request that is killed after 3 s closes the prompt it just opened.
+async fn run_sidecar_cmd_with_timeout(
+    app: &AppHandle,
+    mode: &str,
+    timeout_secs: u64,
+) -> Result<String, String> {
     let path = super::sidecar_path(app)?;
     let mut child = tokio::process::Command::new(&path)
         .arg(mode)
@@ -26,7 +37,7 @@ pub(crate) async fn run_sidecar_cmd(app: &AppHandle, mode: &str) -> Result<Strin
         .spawn()
         .map_err(|e| format!("spawn: {e}"))?;
     let fut = child.wait_with_output();
-    match tokio::time::timeout(std::time::Duration::from_secs(3), fut).await {
+    match tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), fut).await {
         Ok(Ok(out)) => Ok(String::from_utf8_lossy(&out.stdout).to_string()),
         Ok(Err(e)) => Err(format!("read: {e}")),
         Err(_) => Err("sidecar timed out".into()),
@@ -64,7 +75,9 @@ pub async fn permissions_request(app: AppHandle, kind: String) -> Result<Permiss
         }
         _ => return Err("unknown kind".into()),
     };
-    let _ = run_sidecar_cmd(&app, mode).await; // result ignored; we re-query
+    // The prompt waits for the user, so give it room. The result is ignored;
+    // the fresh status below is what the UI shows.
+    let _ = run_sidecar_cmd_with_timeout(&app, mode, 180).await;
     permissions_status(app).await
 }
 

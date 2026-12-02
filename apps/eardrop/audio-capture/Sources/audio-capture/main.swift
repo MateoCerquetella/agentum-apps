@@ -28,6 +28,37 @@ func micStatusString() -> String {
     }
 }
 
+// TCC's private service names. ScreenCaptureKit is filed under Screen
+// Recording, which is why this app used to ask for the whole screen just to
+// hear a call. Core Audio taps are filed under System Audio Recording instead.
+private let tccHandle = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_NOW)
+private typealias TCCPreflightFn = @convention(c) (CFString, CFDictionary?) -> Int32
+private typealias TCCRequestFn = @convention(c) (CFString, CFDictionary?, @escaping @convention(block) (Bool) -> Void) -> Void
+
+private func tccPreflight(_ service: String) -> Int32? {
+    guard let handle = tccHandle, let symbol = dlsym(handle, "TCCAccessPreflight") else { return nil }
+    let fn = unsafeBitCast(symbol, to: TCCPreflightFn.self)
+    return fn(service as CFString, nil)
+}
+
+private func tccRequest(_ service: String) -> TCCRequestFn? {
+    guard let handle = tccHandle, let symbol = dlsym(handle, "TCCAccessRequest") else { return nil }
+    return unsafeBitCast(symbol, to: TCCRequestFn.self)
+}
+
+private func statusFromTCC(_ value: Int32) -> String {
+    switch value {
+    case 2: return "granted"
+    case 1: return "not_determined"
+    case 0: return "denied"
+    default: return "unknown"
+    }
+}
+
+// Only used on macOS 13–14.1, where system audio still comes through
+// ScreenCaptureKit. On 14.2+ `systemAudioStatusString` answers instead, so a
+// user who has granted System Audio Recording is never told Screen Recording
+// is missing.
 func screenStatusString() -> String {
     // Some unsigned/dev binaries can have CGPreflightScreenCaptureAccess block
     // indefinitely on TCC lookup. Race it against a short watchdog so `status`
@@ -43,6 +74,15 @@ func screenStatusString() -> String {
         return "unknown"
     }
     return result
+}
+
+func systemAudioStatusString() -> String {
+    if #available(macOS 14.2, *) {
+        if let value = tccPreflight("kTCCServiceAudioCapture") {
+            return statusFromTCC(value)
+        }
+    }
+    return screenStatusString()
 }
 
 func printJSON(_ obj: [String: Any]) {
@@ -102,7 +142,9 @@ if allArgs.count >= 2 {
     case "status":
         printJSON([
             "microphone": micStatusString(),
-            "screen": screenStatusString(),
+            // Kept under `screen` so the Rust side and the settings UI keep one
+            // shape; from macOS 14.2 on it is the System Audio Recording grant.
+            "screen": systemAudioStatusString(),
         ])
         exit(0)
     case "request-microphone":
@@ -113,6 +155,25 @@ if allArgs.count >= 2 {
         RunLoop.main.run()
         exit(1) // unreachable
     case "request-screen":
+        // Kept as the command name for the Rust caller. On 14.2+ this asks for
+        // System Audio Recording, the permission Core Audio taps actually use;
+        // the screen is never requested. Older systems fall back to
+        // ScreenCaptureKit and its Screen Recording grant.
+        if #available(macOS 14.2, *), let request = tccRequest("kTCCServiceAudioCapture") {
+            let sema = DispatchSemaphore(value: 0)
+            var granted = false
+            request("kTCCServiceAudioCapture" as CFString, nil) { ok in
+                granted = ok
+                sema.signal()
+            }
+            if sema.wait(timeout: .now() + 120) == .timedOut {
+                printJSON(["screen": "unknown"])
+                exit(1)
+            }
+            let status = granted ? "granted" : systemAudioStatusString()
+            printJSON(["screen": status])
+            exit(status == "granted" ? 0 : 1)
+        }
         // CGRequestScreenCaptureAccess returns true if already granted; otherwise it adds
         // the app to the privacy pane and returns false. The user must enable it manually
         // and the app must be relaunched for the new permission to take effect.
@@ -1080,7 +1141,33 @@ final class SystemAudioOutput: NSObject, SCStreamOutput {
 let systemOutput = SystemAudioOutput()
 var scStream: SCStream?
 
+// Core Audio taps are the macOS 14.2+ path. ScreenCaptureKit stays as the
+// fallback for 13–14.1, where taps are unavailable and Screen Recording is the
+// only system-audio grant that exists.
+var systemTap: SystemAudioTap?
+var usingSystemTap = false
+
 func startSystemAudio() async {
+    if #available(macOS 14.2, *) {
+        do {
+            let tap = systemTap ?? SystemAudioTap()
+            systemTap = tap
+            try tap.start()
+            usingSystemTap = true
+            return
+        } catch {
+            usingSystemTap = false
+            // No ScreenCaptureKit fallback here on purpose: on 14.2+ it would
+            // ask for Screen Recording again, which is the permission the tap
+            // exists to stop asking for. The mic and transcript keep going.
+            emitError("system audio: \(error.localizedDescription)")
+            return
+        }
+    }
+    await startScreenCaptureKit()
+}
+
+func startScreenCaptureKit() async {
     do {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first else {
@@ -1165,7 +1252,10 @@ func pauseCapture() {
     if paused { return }
     paused = true
     engine.pause()
-    if let s = scStream {
+    if usingSystemTap {
+        systemTap?.stop()
+        usingSystemTap = false
+    } else if let s = scStream {
         Task { try? await s.stopCapture() }
         scStream = nil
     }
@@ -1306,6 +1396,10 @@ let shutdown: () -> Void = {
         // engine.stop() is synchronous and returns immediately;
         // ChunkWriter.close() is also synchronous (queue.sync).
         engine.stop()
+        if usingSystemTap {
+            systemTap?.stop()
+            usingSystemTap = false
+        }
         micFullWriter.close()
         sysFullWriter.close()
         micWriter.close()

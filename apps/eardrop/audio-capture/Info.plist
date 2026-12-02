@@ -10,5 +10,9 @@
 	<string>APPL</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Eardrop captures system audio (the other side of meetings) to transcribe and summarize them. No screen is recorded.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Eardrop records your microphone during meetings to transcribe and summarize them.</string>
 </dict>
 </plist>
