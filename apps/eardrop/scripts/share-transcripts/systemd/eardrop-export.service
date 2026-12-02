@@ -1,0 +1,6 @@
+[Unit]
+Description=Eardrop transcript export
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/eardrop-export

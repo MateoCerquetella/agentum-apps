@@ -1,0 +1,226 @@
+/* ==========================================================================
+   Theme: macos — a native Mac app: the system font, Apple's system colours,
+   the accent blue, a grey sidebar beside white content, small controls.
+
+   Values follow AppKit's semantic colours (labelColor, separatorColor,
+   windowBackgroundColor, systemBlue …) as macOS draws them in each
+   appearance, flattened to solid colours since a webview has no vibrancy.
+   Where a system colour is too light for text on white (systemBlue is
+   4.0:1), Apple's accessible variant is used for text and the system colour
+   for fills. Both modes are native: light and dark are each AppKit's own.
+
+   The typeface is Apple's system font: SF Pro on a Mac, where it is real.
+   Off a Mac it is Inter, registered as "Eardrop System Sans" by
+   src/lib/systemFont.ts, since SF Pro can't ship with the app and a desktop
+   left to resolve the name substitutes anything (see that file).
+   ========================================================================== */
+
+[data-palette="macos"] {
+  /* --- shape: typeface ------------------------------------------------- */
+  --font-sans: "Eardrop System Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", system-ui, sans-serif;
+  --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  /* --- shape: type scale ----------------------------------------------- */
+  --text-title-size: 22px;          /* a document title, as Notes sets it */
+  --text-title-weight: 700;
+  --text-title-line: 1.25;
+  --text-title-tracking: -0.26px;
+  --text-heading-size: 17px;        /* NSFont title3 */
+  --text-body-size: 14px;
+  --text-body-line: 21px;
+  --text-body-tracking: -0.08px;
+  --text-ui-size: 13px;             /* NSFont systemFontSize */
+  --text-label-size: 11px;          /* NSFont smallSystemFontSize, less one */
+  --text-code-size: 12px;
+
+  /* --- shape: icons ----------------------------------------------------- */
+  --icon-size: 15px;                /* SF Symbols at 13pt text */
+  --icon-gap: 6px;
+  --icon-btn-size: 26px;
+
+  /* --- shape: controls -------------------------------------------------- */
+  --control-height: 26px;           /* a toolbar button */
+  --control-pad-x: 10px;
+  --control-radius: 6px;
+  --control-min-width: 0px;         /* 0, not auto — it is read inside min() */
+
+  /* --- shape: rows + rhythm --------------------------------------------- */
+  --row-height: 28px;               /* a sidebar or table row */
+  --row-height-lg: 52px;
+  --row-gap: 1px;
+  --col-gap: 8px;
+
+  /* --- shape: navigation ------------------------------------------------ */
+  --nav-row-height: 28px;
+  --nav-label-size: 13px;
+  --nav-radius: 6px;                /* sidebar selection */
+
+  /* --- shape: bars ------------------------------------------------------ */
+  --bar-height: 32px;
+  --bar-pad-left: 10px;
+  --bar-radius: 8px;
+
+  /* --- shape: badge + switch ------------------------------------------- */
+  --badge-height: 18px;
+  --badge-radius: 9px;              /* a capsule, as AppKit draws counts */
+  --switch-w: 32px;                 /* NSSwitch, small */
+  --switch-h: 18px;
+  --switch-thumb: 16px;
+
+  /* --- shape: radii ----------------------------------------------------- */
+  --radius: 6px;
+  --radius-card: 10px;
+
+  /* --- colour: light (Aqua) -------------------------------------------- */
+  --color-canvas: #ececec;            /* windowBackgroundColor */
+  --color-sidebar-bg: #e3e3e6;        /* the sidebar's translucent grey, flattened */
+  --color-surface: #ffffff;           /* textBackgroundColor */
+  --color-surface-2: #f5f5f7;
+  --color-surface-raised: #e8e8ed;
+  --color-sidebar-active: #d4d4d9;    /* unemphasized selection in a sidebar */
+  --color-text-display: #1d1d1f;      /* labelColor */
+  --color-text: #3a3a3c;
+  --color-text-muted: #6e6e73;        /* secondaryLabelColor */
+  --color-text-disabled: #aeaeb2;     /* tertiaryLabelColor */
+  --color-line: #e5e5ea;              /* separatorColor */
+  --color-line-visible: #d1d1d6;
+  --color-card-border: #dcdce0;
+  --color-pill: transparent;
+  --color-pill-hover: rgba(0, 0, 0, 0.05);
+  --color-input-bg: #ffffff;
+  --color-shadow: rgba(0, 0, 0, 0.08);
+  --color-icon: #6e6e73;
+
+  --color-accent: #007aff;            /* systemBlue, the default accent colour */
+  --color-accent-2: #0062cc;
+  --color-accent-soft: #dbe9fe;       /* a selected row while the window is key */
+  --color-on-accent: #ffffff;
+  --color-accent-text: #0066cc;       /* the link blue: systemBlue is 4.0:1 on white, short of 4.5 */
+
+  --color-record: #ff3b30;            /* systemRed */
+  --color-danger: #d70015;            /* systemRed, accessible variant */
+
+  --color-interactive: #0066cc;
+  --color-success: #248a3d;           /* systemGreen, accessible variant */
+  --color-warning: #b25000;           /* systemOrange, accessible variant */
+  --color-warning-text: #b25000;
+  --color-speaker-4: #ad1f6b;         /* systemPink, accessible variant: red is the record dot */
+
+  --color-status-warning: #8a3e00;
+  --color-status-danger: #a50011;
+
+  --color-badge-bg: #e8e8ed;
+  --color-badge-border: transparent;
+  --color-badge-text: #3a3a3c;
+  --color-switch-on: #34c759;         /* NSSwitch is green when on */
+
+  --color-ink: var(--color-text);
+  --color-ink-muted: var(--color-text-muted);
+
+  --shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.08), 0 6px 16px -10px rgba(0, 0, 0, 0.18);
+  color-scheme: light;
+}
+
+/* --- colour: dark via system (Dark Aqua) -------------------------------- */
+@media (prefers-color-scheme: dark) {
+  [data-palette="macos"]:not([data-theme="light"]) {
+    --color-canvas: #1e1e1e;            /* windowBackgroundColor */
+    --color-sidebar-bg: #2a2a2c;
+    --color-surface: #232325;
+    --color-surface-2: #2c2c2e;           /* secondarySystemBackground */
+    --color-surface-raised: #3a3a3c;
+    --color-sidebar-active: #3a3a3c;
+    --color-text-display: #f5f5f7;        /* labelColor */
+    --color-text: #d1d1d6;
+    --color-text-muted: #98989d;          /* secondaryLabelColor */
+    --color-text-disabled: #636366;
+    --color-line: #38383a;                /* separatorColor */
+    --color-line-visible: #48484a;
+    --color-card-border: #3a3a3c;
+    --color-pill: transparent;
+    --color-pill-hover: rgba(255, 255, 255, 0.07);
+    --color-input-bg: #2c2c2e;
+    --color-shadow: rgba(0, 0, 0, 0.4);
+    --color-icon: #98989d;
+
+    --color-accent: #0a84ff;              /* systemBlue in dark appearance */
+    --color-accent-2: #409cff;
+    --color-accent-soft: #1a3a5e;
+    --color-on-accent: #ffffff;
+    --color-accent-text: #409cff;
+
+    --color-record: #ff453a;              /* systemRed, dark */
+    --color-danger: #ff6961;
+
+    --color-interactive: #409cff;
+    --color-success: #30d158;             /* systemGreen, dark */
+    --color-warning: #ff9f0a;             /* systemOrange, dark */
+    --color-warning-text: #ffb340;
+    --color-speaker-4: #ff6482;           /* systemPink, dark */
+
+    --color-status-warning: #ffb340;
+    --color-status-danger: #ff8a82;
+
+    --color-badge-bg: #3a3a3c;
+    --color-badge-border: transparent;
+    --color-badge-text: #d1d1d6;
+    --color-switch-on: #30d158;
+
+    --color-ink: var(--color-text);
+    --color-ink-muted: var(--color-text-muted);
+
+    --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.7);
+    color-scheme: dark;
+  }
+}
+
+/* --- colour: dark explicit (Dark Aqua) ---------------------------------- */
+[data-palette="macos"][data-theme="dark"] {
+  --color-canvas: #1e1e1e;            /* windowBackgroundColor */
+  --color-sidebar-bg: #2a2a2c;
+  --color-surface: #232325;
+  --color-surface-2: #2c2c2e;           /* secondarySystemBackground */
+  --color-surface-raised: #3a3a3c;
+  --color-sidebar-active: #3a3a3c;
+  --color-text-display: #f5f5f7;        /* labelColor */
+  --color-text: #d1d1d6;
+  --color-text-muted: #98989d;          /* secondaryLabelColor */
+  --color-text-disabled: #636366;
+  --color-line: #38383a;                /* separatorColor */
+  --color-line-visible: #48484a;
+  --color-card-border: #3a3a3c;
+  --color-pill: transparent;
+  --color-pill-hover: rgba(255, 255, 255, 0.07);
+  --color-input-bg: #2c2c2e;
+  --color-shadow: rgba(0, 0, 0, 0.4);
+  --color-icon: #98989d;
+
+  --color-accent: #0a84ff;              /* systemBlue in dark appearance */
+  --color-accent-2: #409cff;
+  --color-accent-soft: #1a3a5e;
+  --color-on-accent: #ffffff;
+  --color-accent-text: #409cff;
+
+  --color-record: #ff453a;              /* systemRed, dark */
+  --color-danger: #ff6961;
+
+  --color-interactive: #409cff;
+  --color-success: #30d158;             /* systemGreen, dark */
+  --color-warning: #ff9f0a;             /* systemOrange, dark */
+  --color-warning-text: #ffb340;
+  --color-speaker-4: #ff6482;           /* systemPink, dark */
+
+  --color-status-warning: #ffb340;
+  --color-status-danger: #ff8a82;
+
+  --color-badge-bg: #3a3a3c;
+  --color-badge-border: transparent;
+  --color-badge-text: #d1d1d6;
+  --color-switch-on: #30d158;
+
+  --color-ink: var(--color-text);
+  --color-ink-muted: var(--color-text-muted);
+
+  --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 8px 24px -12px rgba(0, 0, 0, 0.7);
+  color-scheme: dark;
+}
