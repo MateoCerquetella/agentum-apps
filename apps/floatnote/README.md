@@ -6,6 +6,8 @@ Agentum, which shows the same notes in its Floatnote quick panel. With a hub con
 its preferences sync with Agentum too. See Agentum's
 [docs/FLOATNOTE.md](https://github.com/MateoCerquetella/agentum/blob/main/docs/FLOATNOTE.md).
 
+![Floatnote: a floating note on the desktop](docs/screenshot.png)
+
 ## Install
 
 ```sh

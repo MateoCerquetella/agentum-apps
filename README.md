@@ -9,6 +9,12 @@ include them. Agentum shows them on its **Plugins** page, with the install comma
 | [Floatnote](apps/floatnote) | A floating Markdown note on a global shortcut, offline first | Your notes folder through Syncthing; preferences through the hub's device API |
 | [Eardrop](apps/eardrop) | Meeting notes that hear the call, know who said what, and stay on your computer | Each note goes to the hub's `/hooks/eardrop` once its summary is written |
 
+## Screenshots
+
+| Floatnote | Eardrop |
+| --- | --- |
+| ![Floatnote: a floating note on the desktop](apps/floatnote/docs/screenshot.png) | ![Eardrop: a meeting note with its summary and action items](apps/eardrop/docs/screenshots/note-wrayth.png) |
+
 ## Install
 
 On a Mac (Apple Silicon or Intel) or an x86_64 Linux machine, paste in a terminal (fish works too):
