@@ -1,0 +1,156 @@
+name: Eardrop
+
+# Builds Eardrop (a universal Mac DMG and a Linux AppImage) without its own cloud sync: notes go to
+# your Agentum hub instead. On main, publishes them as a release eardrop-<run number>.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/eardrop.yml'
+      - 'apps/eardrop/**'
+      - 'install.sh'
+  pull_request:
+    paths:
+      - '.github/workflows/eardrop.yml'
+      - 'apps/eardrop/**'
+      - 'install.sh'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: apps/eardrop
+
+jobs:
+  macos:
+    # The Intel runner (plentiful) builds both architectures; the speaker sidecar needs Swift 6.2.
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Select Xcode 26
+        run: |
+          xcode=
+          for x in /Applications/Xcode_26*.app; do [ -d "$x" ] && xcode=$x; done
+          if [ -z "$xcode" ]; then echo /Applications/Xcode*; echo "::error::no Xcode 26 on this runner"; exit 1; fi
+          sudo xcode-select -s "$xcode"
+          swift --version
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/eardrop/src-tauri -> target
+      - run: brew list cmake >/dev/null 2>&1 || brew install cmake
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 11
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/eardrop/frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/eardrop/frontend
+      - name: Build the sidecars (universal)
+        run: packaging/macos/build-sidecars-universal.sh
+      - name: Build the app (universal)
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: frontend/node_modules/.bin/tauri build --ci --target universal-apple-darwin --bundles dmg -- --no-default-features --locked
+      - name: Check the bundle holds both architectures
+        run: |
+          set -euo pipefail
+          dmg=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          mnt=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "$dmg"
+          for bin in "$mnt"/Eardrop.app/Contents/MacOS/*; do lipo "$bin" -verify_arch arm64 x86_64; echo "ok: $bin"; done
+          hdiutil detach "$mnt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eardrop-macos-universal
+          path: apps/eardrop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: |
+          sudo apt-get update
+          # The GStreamer plugins (not their -dev headers, which clash with the runner's libunwind)
+          # are what the AppImage bundles so recordings play back.
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+            patchelf cmake gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+      - name: Pin linuxdeploy's AppImage plugin
+        # Tauri otherwise downloads the plugin's moving "continuous" build.
+        run: |
+          d="$HOME/.cache/tauri/linuxdeploy-plugin-appimage-x86_64"
+          mkdir -p "$d"
+          curl -fsSL -o "$d/linuxdeploy-plugin-appimage.AppImage" https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-appimage-x86_64.AppImage
+          echo "992d502a248e14ab185448ddf6f6e7d25558cb84d4623c354c3af350c25fccb3  $d/linuxdeploy-plugin-appimage.AppImage" | sha256sum --check
+          chmod +x "$d/linuxdeploy-plugin-appimage.AppImage"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 11
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/eardrop/frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/eardrop/frontend
+      - run: pnpm test
+        working-directory: apps/eardrop/frontend
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/eardrop/src-tauri -> target
+      - name: Build the sidecars
+        run: scripts/build-linux-sidecars.sh
+      - name: Test the webhook (what syncs notes to Agentum)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib webhook
+      - name: Build the app
+        run: frontend/node_modules/.bin/tauri build --ci --bundles appimage -- --no-default-features --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: eardrop-linux-x86_64
+          path: apps/eardrop/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  publish:
+    # Each change on main becomes its own release, eardrop-<run number> (created whole, so it also
+    # works with immutable releases). install.sh takes the newest.
+    if: ${{ github.event_name != 'pull_request' }}
+    needs: [macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: eardrop-publish
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: build
+      - name: Publish this build as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="eardrop-${GITHUB_RUN_NUMBER}"
+          mkdir out
+          cp build/eardrop-macos-universal/*.dmg out/Eardrop-macos-universal.dmg
+          cp build/eardrop-linux-x86_64/*.AppImage out/Eardrop-linux-x86_64.AppImage
+          (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          notes="Eardrop from ${GITHUB_SHA::8} on main.
+
+          Install or update on a Mac or Linux machine (it always takes the newest Eardrop release):
+
+              curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh -s eardrop"
+          gh release create "$tag" out/* --title "Eardrop build ${GITHUB_RUN_NUMBER}" --notes "$notes" \
+            --target "$GITHUB_SHA" --prerelease --latest=false

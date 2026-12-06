@@ -60,6 +60,19 @@ export function WebhookRows({
           />
         }
       />
+      {enabled && (
+        <Row
+          label="Send each note by itself"
+          description="Once a note’s summary is written, it goes to the webhook without asking, and again if its summary is rewritten. Turn this on to keep Agentum up to date."
+          control={
+            <Toggle
+              checked={s.webhook_auto === "true"}
+              onChange={(next) => update("webhook_auto", next ? "true" : "false")}
+              label="Send each note by itself"
+            />
+          }
+        />
+      )}
       {enabled && <EndpointForm />}
     </>
   );

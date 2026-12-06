@@ -1,7 +1,9 @@
 //! Send a note to the user's own webhook (#213), so a knowledge base, an agent
 //! or an automation can pick it up. One explicit POST per press of ⋯ → Send to
-//! webhook, after a confirmation that names where it is going. Never automatic:
-//! a note leaves only when the user sends that note.
+//! webhook, after a confirmation that names where it is going. Automatic only
+//! when the user turns on "Send each note by itself" (`webhook_auto`), as
+//! connecting Eardrop to Agentum does: then each note goes once its summary is
+//! written, and again whenever its summary is rewritten (the receiver upserts).
 //!
 //! Where it goes is a secret: a URL often carries a token, and its headers
 //! usually do. Both live in the Keychain under [`ACCOUNT`]. Only whether the
@@ -25,12 +27,14 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Keychain account for the endpoint. The name predates the split of the
 /// on/off switch out into SQLite, and stays so a saved endpoint still reads.
 const ACCOUNT: &str = "webhook_config";
 const ENABLED: &str = "webhook_enabled";
+/// Send each note by itself once its summary is written (off: only from ⋯ → Send to webhook…).
+const AUTO: &str = "webhook_auto";
 const SCHEMA_VERSION: u32 = 1;
 const SETTINGS: &str = "Settings → General → Integrations";
 
@@ -199,11 +203,42 @@ pub fn webhook_destination(state: State<AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn webhook_send_note(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    note_id: String,
-) -> Result<(), String> {
+pub async fn webhook_send_note(app: AppHandle, note_id: String) -> Result<(), String> {
+    send(&app, &note_id).await
+}
+
+/// Both switches: sending is on, and each note goes by itself once its summary is written.
+fn auto_send_on(enabled: Option<&str>, auto: Option<&str>) -> bool {
+    enabled == Some("true") && auto == Some("true")
+}
+
+/// After a note's summary is written: send it, when the user chose to send every note by itself
+/// (Settings → Integrations, for example to their Agentum hub). In the background; a failure is
+/// logged and reported to the window, and ⋯ → Send to webhook… can send it again.
+pub fn auto_send(app: &AppHandle, note_id: &str) {
+    let on = {
+        let state: State<AppState> = app.state();
+        let conn = state.db.lock();
+        auto_send_on(
+            db::get_setting(&conn, ENABLED).ok().flatten().as_deref(),
+            db::get_setting(&conn, AUTO).ok().flatten().as_deref(),
+        )
+    };
+    if !on {
+        return;
+    }
+    let (app, note_id) = (app.clone(), note_id.to_string());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = send(&app, &note_id).await {
+            eprintln!("webhook: sending note {note_id} by itself failed: {e}");
+            let _ = app.emit("webhook_auto_failed", json!({ "note_id": note_id, "error": e }));
+        }
+    });
+}
+
+async fn send(app: &AppHandle, note_id: &str) -> Result<(), String> {
+    let state: State<AppState> = app.state();
+    let note_id = note_id.to_string();
     let (note, facts) = {
         let conn = state.db.lock();
         if db::get_setting(&conn, ENABLED).map_err(err)?.as_deref() != Some("true") {
@@ -585,6 +620,15 @@ mod tests {
         assert!(body["client"].is_null());
         assert!(body["recording"].is_null());
         assert!(!payload.to_string().contains("/private/"));
+    }
+
+    #[test]
+    fn a_note_goes_by_itself_only_with_both_switches_on() {
+        assert!(auto_send_on(Some("true"), Some("true")));
+        assert!(!auto_send_on(Some("true"), Some("false")));
+        assert!(!auto_send_on(Some("true"), None));
+        assert!(!auto_send_on(Some("false"), Some("true")));
+        assert!(!auto_send_on(None, Some("true")));
     }
 
     #[test]

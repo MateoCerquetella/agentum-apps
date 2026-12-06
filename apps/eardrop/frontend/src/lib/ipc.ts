@@ -254,6 +254,8 @@ export type SettingsKey =
   // menu offers the send. The endpoint itself is a secret and lives in the
   // Keychain (`webhookGetEndpoint`), never in this table.
   | "webhook_enabled"
+  // Send each note by itself once its summary is written (connecting Agentum turns it on).
+  | "webhook_auto"
   | "silence_rms_threshold"
   // Menu-bar mode (#21). `close_to_tray` off means the close button still
   // quits; on, it hides the window and drops the Dock icon so a tray- or
