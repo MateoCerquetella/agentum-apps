@@ -1,4 +1,5 @@
 mod preferences;
+mod sync;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,6 +36,9 @@ struct Floatnote {
     dark_colors: Value,
     state_file: PathBuf,
     state_lock: Mutex<()>,
+    sync_file: PathBuf,
+    journal: Mutex<sync::Journal>,
+    sync_run: tokio::sync::Mutex<()>,
     hub: Option<floatnote_core::hub::Hub>,
     preferences_request: tauri::async_runtime::Mutex<()>,
     show_at_start: bool,
@@ -171,11 +175,19 @@ async fn editor_command(
         "enableAutostart" => app.autolaunch().enable().map_err(|e| e.to_string())?,
         "disableAutostart" => app.autolaunch().disable().map_err(|e| e.to_string())?,
         _ => {
-            return tauri::async_runtime::spawn_blocking(move || {
-                disk_command(&app.state::<Floatnote>(), &command, &args)
+            let (disk_command_name, disk_args) = (command.clone(), args.clone());
+            let handle = app.clone();
+            let value = tauri::async_runtime::spawn_blocking(move || {
+                disk_command(&handle.state::<Floatnote>(), &disk_command_name, &disk_args)
             })
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())??;
+            if matches!(command.as_str(), "write" | "create" | "delete" | "restore")
+                && let Some(conflict) = sync::after_change(&app, &command, &args, &value).await?
+            {
+                return Ok(conflict);
+            }
+            return Ok(value);
         }
     }
     Ok(Value::Null)
@@ -305,15 +317,24 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    let sync_file = config_dir.join("sync.json");
+    let journal = floatnote_core::load_state(&sync_file)
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
     app.manage(Floatnote {
         notes_dir,
         dark_colors: local_dark_colors(&app.path().home_dir()?),
         state_file: config_dir.join("state.json"),
         state_lock: Mutex::new(()),
+        sync_file,
+        journal: Mutex::new(journal),
+        sync_run: tokio::sync::Mutex::new(()),
         hub,
         preferences_request: tauri::async_runtime::Mutex::new(()),
         show_at_start: !std::env::args().any(|arg| arg == "--hidden"),
     });
+    sync::start(app.handle().clone());
 
     let handle = app.handle().clone();
     app.deep_link().on_open_url(move |event| {
