@@ -1,8 +1,8 @@
-# Agentum plugins
+# Agentum apps
 
 Companion apps for [Agentum](https://github.com/MateoCerquetella/agentum), installed on your Mac or
-Linux computer and synced into your Agentum hub. Agentum shows them on its **Plugins** page, with the
-install command for each.
+Linux computer and synced into your Agentum hub. They are optional: the core Agentum repo does not
+include them. Agentum shows them on its **Plugins** page, with the install command for each.
 
 | App | What it does | How it syncs into Agentum |
 | --- | --- | --- |
@@ -14,15 +14,15 @@ install command for each.
 On a Mac (Apple Silicon or Intel) or an x86_64 Linux machine, paste in a terminal (fish works too):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-plugins/main/install.sh | sh -s floatnote
-curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-plugins/main/install.sh | sh -s eardrop
+curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s floatnote
+curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s eardrop
 ```
 
 It takes the app's newest build, checks it against the release's `SHA256SUMS`, installs it
 (`/Applications` on a Mac; `~/.local/bin` plus a desktop entry on Linux, no sudo) and starts it.
 Run it again to update. Every change to an app on `main` publishes a release named
-`<app>-<build>` ([Floatnote](https://github.com/MateoCerquetella/agentum-plugins/releases?q=floatnote&expanded=true),
-[Eardrop](https://github.com/MateoCerquetella/agentum-plugins/releases?q=eardrop&expanded=true)).
+`<app>-<build>` ([Floatnote](https://github.com/MateoCerquetella/Agentum-apps/releases?q=floatnote&expanded=true),
+[Eardrop](https://github.com/MateoCerquetella/Agentum-apps/releases?q=eardrop&expanded=true)).
 
 Builds aren't notarized yet, so the script clears macOS's quarantine flag. Eardrop asks for
 microphone and screen and system audio access the first time.

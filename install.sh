@@ -1,18 +1,18 @@
 #!/bin/sh
 # Install or update one of Agentum's companion apps on this Mac or Linux machine, from its newest build:
 #
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-plugins/main/install.sh | sh -s floatnote
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-plugins/main/install.sh | sh -s eardrop
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s floatnote
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s eardrop
 #
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
 # Each change on main publishes a release per app (<app>-<build>); this takes the newest, checks every
 # file against its SHA256SUMS, installs it and starts it. Nothing needs sudo.
-# While the repository is private, set GITHUB_TOKEN (for example GITHUB_TOKEN=$(gh auth token)).
+# The repository is public; set GITHUB_TOKEN only if you hit GitHub's rate limit.
 set -eu
 
-REPO=${AGENTUM_PLUGINS_REPO:-MateoCerquetella/agentum-plugins}
+REPO=${AGENTUM_APPS_REPO:-${AGENTUM_PLUGINS_REPO:-MateoCerquetella/Agentum-apps}}
 say() { printf '%s\n' "$*"; }
-die() { printf 'agentum-plugins install: %s\n' "$*" >&2; exit 1; }
+die() { printf 'Agentum apps install: %s\n' "$*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || die "needs curl"
 
 app=${1:-}
@@ -38,7 +38,7 @@ gh_get() {
     fi
 }
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentum-plugins.XXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentum-apps.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # The newest <app>-<build> release, and its files' download addresses (name<TAB>api url).

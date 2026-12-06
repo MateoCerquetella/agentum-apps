@@ -4,7 +4,7 @@ description = "The Agentum Floatnote desktop app"
 version = "0.1.0-beta.1"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/MateoCerquetella/agentum-plugins"
+repository = "https://github.com/MateoCerquetella/Agentum-apps"
 
 # Its own project: the notes core comes from the pinned Agentum submodule (../../agentum).
 [workspace]

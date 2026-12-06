@@ -9,7 +9,7 @@ its preferences sync with Agentum too. See Agentum's
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-plugins/main/install.sh | sh -s floatnote
+curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s floatnote
 ```
 
 By hand, from the newest `floatnote-<build>` release:
