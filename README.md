@@ -6,7 +6,7 @@ include them. Agentum shows them on its **Plugins** page, with the install comma
 
 | App | What it does | How it syncs into Agentum |
 | --- | --- | --- |
-| [Floatnote](apps/floatnote) | A floating Markdown note on a global shortcut, offline first | Your notes folder through Syncthing; preferences through the hub's device API |
+| [Floatnote](apps/floatnote) | A floating Markdown note on a global shortcut, offline first | Notes through the hub's device API (Syncthing optional); preferences too |
 | [Eardrop](apps/eardrop) | Meeting notes that hear the call, know who said what, and stay on your computer | Each note goes to the hub's `/hooks/eardrop` once its summary is written |
 
 ## Screenshots

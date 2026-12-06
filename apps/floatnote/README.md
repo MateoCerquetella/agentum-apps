@@ -1,9 +1,9 @@
 # Floatnote
 
 A floating Markdown note on a global shortcut (**Cmd+Shift+'** on macOS, **Ctrl+Shift+'** on X11
-Linux), offline first. Your notes are Markdown files in `~/Documents/Notes`. Syncthing carries them to
-Agentum, which shows the same notes in its Floatnote quick panel. With a hub connection (`device.json`),
-its preferences sync with Agentum too. See Agentum's
+Linux), offline first. Your notes are Markdown files in `~/Documents/Notes`. With a hub connection
+(`device.json`), Floatnote syncs them through Agentum, which shows the same notes in its Floatnote
+quick panel. Without a hub, Syncthing can carry them. See Agentum's
 [docs/FLOATNOTE.md](https://github.com/MateoCerquetella/agentum/blob/main/docs/FLOATNOTE.md).
 
 ![Floatnote: a floating note on the desktop](docs/screenshot.png)
@@ -30,6 +30,13 @@ By hand, from the newest `floatnote-<build>` release:
 
 On Hyprland the compositor owns global shortcuts: bind `agentum-floatnote-toggle`, which sends the
 shortcut to the running app over the session bus and starts it if it isn't running.
+
+## Sync
+
+With `hub` in `device.json`, the app syncs notes through the hub's notes API. The local Markdown
+files stay the working copy; an edit arrives on the other computer in about a second, offline edits
+queue, and a conflict keeps the older draft as its own note. The window shows SYNCED, SYNCING,
+OFFLINE or CONFLICT. Without a hub, point Syncthing at the same notes folder as before.
 
 ## Build
 
