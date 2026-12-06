@@ -49,7 +49,12 @@ fn hash(md: &str) -> String {
 }
 
 fn emit(app: &AppHandle, status: &str, ids: &[String], conflicts: usize) {
+    *state(app).sync_state.lock().unwrap_or_else(|p| p.into_inner()) = status.to_string();
     let _ = app.emit("floatnote-sync", json!({"state": status, "ids": ids, "conflicts": conflicts}));
+}
+
+pub fn status(app: &AppHandle) -> String {
+    state(app).sync_state.lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
 /// A local edit that races a change from another device is kept as its own note. Nothing is

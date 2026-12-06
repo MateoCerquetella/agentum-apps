@@ -39,6 +39,7 @@ struct Floatnote {
     sync_file: PathBuf,
     journal: Mutex<sync::Journal>,
     sync_run: tokio::sync::Mutex<()>,
+    sync_state: Mutex<String>,
     hub: Option<floatnote_core::hub::Hub>,
     preferences_request: tauri::async_runtime::Mutex<()>,
     show_at_start: bool,
@@ -100,6 +101,7 @@ fn window_ready(window: WebviewWindow, state: State<'_, Floatnote>) -> Result<bo
     } else {
         preferences::refresh(window.app_handle());
     }
+    let _ = window.emit("floatnote-sync", json!({"state": sync::status(&window.app_handle())}));
     Ok(*TRACE)
 }
 
@@ -330,6 +332,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         sync_file,
         journal: Mutex::new(journal),
         sync_run: tokio::sync::Mutex::new(()),
+        sync_state: Mutex::new("local".to_string()),
         hub,
         preferences_request: tauri::async_runtime::Mutex::new(()),
         show_at_start: !std::env::args().any(|arg| arg == "--hidden"),
