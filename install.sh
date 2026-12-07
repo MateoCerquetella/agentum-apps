@@ -1,6 +1,7 @@
 #!/bin/sh
 # Install or update one of Agentum's companion apps on this Mac or Linux machine, from its newest build:
 #
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s mote
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s floatnote
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s eardrop
 #
@@ -17,6 +18,11 @@ command -v curl >/dev/null 2>&1 || die "needs curl"
 
 app=${1:-}
 case "$app" in
+mote)
+    name="Mote" mac_file=Mote-macos-universal.dmg
+    linux_file=Mote-linux-x86_64.tar.gz bin=mote scheme=agentum-mote
+    start_args=--background toggle='' category=Utility
+    ;;
 floatnote)
     name="Agentum Floatnote" mac_file=Agentum-Floatnote-macos-universal.dmg
     linux_file=Agentum-Floatnote-linux-x86_64.AppImage bin=agentum-floatnote scheme=agentum-floatnote
@@ -27,7 +33,7 @@ eardrop)
     linux_file=Eardrop-linux-x86_64.AppImage bin=eardrop scheme=eardrop
     start_args='' toggle='' category=AudioVideo
     ;;
-*) die "which app? sh -s floatnote, or sh -s eardrop" ;;
+*) die "which app? sh -s mote, sh -s floatnote, or sh -s eardrop" ;;
 esac
 
 gh_get() {
@@ -85,12 +91,53 @@ Darwin)
     hdiutil detach -quiet "$mnt" || true
     # Builds that aren't notarized: without this, macOS blocks the first launch.
     xattr -dr com.apple.quarantine "$dest/$name.app" 2>/dev/null || true
+    if [ "$app" = mote ]; then
+        plist="$HOME/Library/LaunchAgents/dev.agentum.mote.plist"
+        mkdir -p "$(dirname "$plist")"
+        cat >"$plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.agentum.mote</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$dest/$name.app/Contents/MacOS/Mote</string>
+        <string>--background</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><false/>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
+    <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+EOF
+        launchctl bootout "gui/$(id -u)/dev.agentum.mote" 2>/dev/null || true
+        pkill -f "$name.app/Contents/MacOS/Mote" 2>/dev/null || true
+        sleep 1
+        launchctl bootstrap "gui/$(id -u)" "$plist"
+        say "$name is installed in $dest and running hidden."
+        say "Press Cmd+Shift+' in any app."
+        exit 0
+    fi
     open "$dest/$name.app"
     say "$name is installed in $dest and running."
     [ "$app" = floatnote ] && say "Press Cmd+Shift+' in any app."
     [ "$app" = eardrop ] && say "The first time, allow the microphone and screen and system audio recording when macOS asks."
     ;;
 Linux)
+    if [ "$app" = mote ]; then
+        [ "$(uname -m)" = x86_64 ] || die "built for x86_64 Linux only so far (this is $(uname -m))"
+        say "Downloading $name for Linux..."
+        fetch "$linux_file"
+        verify "$linux_file"
+        tar -xzf "$tmp/$linux_file" -C "$tmp" || die "couldn't unpack $linux_file"
+        sh "$tmp/Mote/linux/install.sh" || die "couldn't install Mote"
+        (nohup "$HOME/.local/bin/mote" --background >/dev/null 2>&1 &) || true
+        say "$name is installed and running hidden."
+        say "Press Ctrl+Shift+' (bind mote-toggle in your compositor)."
+        exit 0
+    fi
     [ "$(uname -m)" = x86_64 ] || die "built for x86_64 Linux only so far (this is $(uname -m))"
     bindir=$HOME/.local/bin
     apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications

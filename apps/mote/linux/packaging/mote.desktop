@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mote
+Comment=Floating notes from Agentum
+Exec=mote
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+StartupWMClass=mote

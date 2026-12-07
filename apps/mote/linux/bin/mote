@@ -1,0 +1,14 @@
+#!/bin/sh
+# Mote: toggles the floating notes window (starts it if needed).
+# The no-args toggle is a hot path: when the service is up, a plain D-Bus
+# Activate (~10 ms) is much cheaper than importing Python + GTK + WebKit.
+SELF=$(readlink -f -- "$0")
+ROOT=$(dirname "$(dirname "$SELF")")
+if [ $# -eq 0 ] && gdbus call --session \
+        --dest dev.agentum.mote \
+        --object-path /dev/agentum/mote \
+        --method org.freedesktop.Application.Activate "{}" >/dev/null 2>&1; then
+    exit 0
+fi
+cd "$ROOT" || exit 1
+exec python3 -c 'import sys; from mote.app import main; sys.exit(main())' "$@"

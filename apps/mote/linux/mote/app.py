@@ -1,0 +1,717 @@
+"""Mote: a floating Markdown note from Agentum.
+
+One GtkApplication owns one undecorated window with a WebKit view running the
+shared editor from Agentum's Floatnote plugin. Running `mote` again toggles the
+window, so a compositor keybind on `mote` is all the hotkey wiring needed.
+
+Notes are plain Markdown files in $MOTE_DIR (or the device's notes_dir),
+defaulting to ~/Documents/Notes. The web bundle syncs them through the hub when
+device.json has a `hub` object; the device key never reaches the web view.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2  # noqa: E402
+
+APP_ID = "dev.agentum.mote"
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web" / "index.html"
+
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dev.agentum.floatnote"
+DEVICE_FILE = CONFIG_DIR / "device.json"
+SYNC_FILE = CONFIG_DIR / "sync-mote.json"
+try:
+    DEVICE = json.loads(DEVICE_FILE.read_text())
+except (OSError, ValueError):
+    DEVICE = {}
+HUB = DEVICE.get("hub") if isinstance(DEVICE.get("hub"), dict) else None
+
+_default_notes = Path.home() / "Documents" / "Notes"
+_notes = os.environ.get("MOTE_DIR") or os.environ.get("FLOATNOTE_DIR") or DEVICE.get("notes_dir")
+NOTES_DIR = Path(_notes).expanduser() if _notes else _default_notes
+
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
+STATE_FILE = STATE_DIR / "mote" / "state.json"
+LEGACY_STATE_FILE = STATE_DIR / "floatnote" / "state.json"
+GEOMETRY_FILE = STATE_FILE.with_name("geometry.txt")
+AUTOSTART_FILE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / "mote.desktop"
+DEBUG = bool(os.environ.get("MOTE_DEBUG") or os.environ.get("FLOATNOTE_DEBUG"))
+
+_ID_RE = re.compile(r"^[A-Za-z0-9._ -]+$")
+
+
+# --- storage -----------------------------------------------------------------
+
+def _hash(md: str) -> str:
+    return hashlib.sha256(md.encode("utf-8")).hexdigest()
+
+
+def _path(note_id: str) -> Path:
+    if not note_id or not _ID_RE.match(note_id) or note_id.startswith("."):
+        raise ValueError(f"bad note id: {note_id!r}")
+    return NOTES_DIR / f"{note_id}.md"
+
+
+def title_of(text: str) -> str:
+    for line in text.splitlines():
+        line = re.sub(r"^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)", "", line).strip()
+        line = re.sub(r"[*_~`]", "", line).strip()
+        if line:
+            return line[:120]
+    return ""
+
+
+def subtitle_of(text: str) -> str:
+    seen = False
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        if seen:
+            return title_of(line)
+        seen = True
+    return ""
+
+
+_NOTE_CACHE: dict[str, tuple[int, int, dict]] = {}
+
+
+def _entry(p: Path) -> dict | None:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size)
+    cached = _NOTE_CACHE.get(str(p))
+    if cached and cached[0] == key[0] and cached[1] == key[1]:
+        return cached[2]
+    try:
+        full = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    text = full[:4000]
+    entry = {
+        "id": p.stem,
+        "title": title_of(text),
+        "sub": subtitle_of(text),
+        "body": text,
+        "mtime": st.st_mtime,
+        "hash": _hash(full),
+    }
+    _NOTE_CACHE[str(p)] = (key[0], key[1], entry)
+    return entry
+
+
+def list_notes() -> list[dict]:
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    notes = [e for p in NOTES_DIR.glob("*.md") if (e := _entry(p))]
+    notes.sort(key=lambda n: n["mtime"], reverse=True)
+    return notes
+
+
+def read_note(note_id: str) -> dict:
+    p = _path(note_id)
+    if not p.exists():
+        return {"id": note_id, "md": "", "mtime": 0, "hash": _hash("")}
+    md = p.read_text(encoding="utf-8", errors="replace")
+    return {"id": note_id, "md": md, "mtime": p.stat().st_mtime, "hash": _hash(md)}
+
+
+def write_note(note_id: str, md: str, base: float | None = None) -> dict:
+    p = _path(note_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if base is not None:
+        current = p.stat().st_mtime if p.exists() else 0.0
+        if abs(current - float(base)) > 0.000001:
+            return {"conflict": read_note(note_id)}
+    tmp = p.with_name(f".{p.name}.tmp")
+    tmp.write_text(md, encoding="utf-8")
+    os.replace(tmp, p)
+    return {"mtime": p.stat().st_mtime}
+
+
+def conflict_note(note_id: str, md: str) -> str:
+    base = f"{note_id} conflict {time.strftime('%Y-%m-%d %H.%M.%S')}"[:190]
+    copy, n = base, 2
+    while _path(copy).exists():
+        copy = f"{base} {n}"
+        n += 1
+    write_note(copy, md)
+    return copy
+
+
+def create_note() -> str:
+    NOTES_DIR.mkdir(parents=True, exist_ok=True)
+    base = time.strftime("%Y-%m-%d %H.%M.%S")
+    note_id, n = base, 1
+    while _path(note_id).exists():
+        n += 1
+        note_id = f"{base} {n}"
+    _path(note_id).write_text("", encoding="utf-8")
+    return note_id
+
+
+DELETED_DIR = NOTES_DIR / ".deleted"
+KEEP_DELETED_DAYS = 30
+
+
+def delete_note(note_id: str, base: float | None = None) -> None:
+    p = _path(note_id)
+    if not p.exists():
+        if base is not None and abs(float(base)) > 0.000001:
+            raise RuntimeError("This note changed on another device.")
+        return
+    if base is not None and abs(p.stat().st_mtime - float(base)) > 0.000001:
+        raise RuntimeError("This note changed on another device.")
+    if not p.read_text(encoding="utf-8", errors="replace").strip():
+        p.unlink()
+        return
+    DELETED_DIR.mkdir(parents=True, exist_ok=True)
+    dest = DELETED_DIR / p.name
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = DELETED_DIR / f"{p.stem} ({n}).md"
+    os.replace(p, dest)
+    os.utime(dest)
+
+
+def list_deleted() -> list[dict]:
+    if not DELETED_DIR.exists():
+        return []
+    out = []
+    cutoff = time.time() - KEEP_DELETED_DAYS * 86400
+    for p in DELETED_DIR.glob("*.md"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if st.st_mtime < cutoff:
+            p.unlink(missing_ok=True)
+            continue
+        e = _entry(p)
+        if e:
+            out.append(e)
+    out.sort(key=lambda n: n["mtime"], reverse=True)
+    return out
+
+
+def restore_note(deleted_id: str) -> str:
+    if not _ID_RE.match(deleted_id) or deleted_id.startswith("."):
+        raise ValueError("bad id")
+    src = DELETED_DIR / f"{deleted_id}.md"
+    note_id = deleted_id
+    while _path(note_id).exists():
+        note_id = f"{note_id} restored"
+    os.replace(src, _path(note_id))
+    os.utime(_path(note_id))
+    return note_id
+
+
+# --- appearance --------------------------------------------------------------
+
+WRAYTH_COLORS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "kitty" / "wrayth-colors.conf"
+_KITTY_KEYS = {
+    "background": "ground", "color0": "deep", "foreground": "text", "color15": "bright",
+    "inactive_tab_foreground": "dim", "color8": "mute", "color1": "accent", "color2": "signal",
+    "color3": "alert", "inactive_border_color": "hair",
+}
+CIRCUIT = {
+    "ground": "#0B0D10", "deep": "#05070A", "text": "#C9D1D9", "bright": "#E6EDF3", "dim": "#7D8894",
+    "mute": "#56606B", "accent": "#FF3B45", "signal": "#4FC3C9", "alert": "#E8E03A", "hair": "#2A323C",
+}
+
+
+def wrayth_palette() -> dict:
+    pal = dict(CIRCUIT)
+    try:
+        for line in WRAYTH_COLORS.read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0] in _KITTY_KEYS and re.fullmatch(r"#[0-9A-Fa-f]{6}", parts[1]):
+                pal[_KITTY_KEYS[parts[0]]] = parts[1].upper()
+    except OSError:
+        pass
+    return pal
+
+
+# --- geometry ----------------------------------------------------------------
+
+def _hyprctl(*args: str) -> str:
+    try:
+        return subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def own_client() -> dict | None:
+    try:
+        clients = json.loads(_hyprctl("clients", "-j") or "[]")
+    except ValueError:
+        return None
+    pid = os.getpid()
+    for client in clients:
+        if client.get("pid") == pid and client.get("mapped", True):
+            return client
+    return None
+
+
+def on_some_monitor(x: int, y: int, w: int, h: int) -> bool:
+    try:
+        monitors = json.loads(_hyprctl("monitors", "-j") or "[]")
+    except ValueError:
+        return False
+    cx, cy = x + w // 2, y + h // 2
+    for monitor in monitors:
+        scale = monitor.get("scale") or 1
+        mw, mh = int(monitor["width"] / scale), int(monitor["height"] / scale)
+        if monitor["x"] <= cx < monitor["x"] + mw and monitor["y"] <= cy < monitor["y"] + mh:
+            return True
+    return False
+
+
+def load_state() -> dict:
+    for file in (STATE_FILE, LEGACY_STATE_FILE):
+        try:
+            return json.loads(file.read_text())
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def save_state(state: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    os.replace(tmp, STATE_FILE)
+
+
+def save_geometry_txt(x: int, y: int, w: int, h: int) -> None:
+    GEOMETRY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = GEOMETRY_FILE.with_name(".geometry.tmp")
+    tmp.write_text(f"{x} {y} {w} {h}")
+    os.replace(tmp, GEOMETRY_FILE)
+
+
+# --- autostart ---------------------------------------------------------------
+
+def login_enabled() -> bool:
+    if AUTOSTART_FILE.exists():
+        return True
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-enabled", "mote.service"],
+            capture_output=True, text=True, timeout=2,
+        )
+        return result.stdout.strip() == "enabled"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def set_login(enabled: bool) -> None:
+    if not enabled:
+        AUTOSTART_FILE.unlink(missing_ok=True)
+        try:
+            subprocess.run(["systemctl", "--user", "disable", "mote.service"],
+                           capture_output=True, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return
+    AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
+    executable = Path.home() / ".local" / "bin" / "mote"
+    if not executable.exists():
+        executable = Path(sys.argv[0]).resolve()
+    AUTOSTART_FILE.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Mote\n"
+        f"Exec={executable} --background\n"
+        "X-GNOME-Autostart-enabled=true\n",
+        encoding="utf-8",
+    )
+
+
+# --- hub ---------------------------------------------------------------------
+
+def _hub_fetch(args: dict) -> dict:
+    if not HUB:
+        raise RuntimeError("Mote has no hub configured.")
+    method = str(args.get("method", "GET")).upper()
+    path = str(args.get("path", ""))
+    if method not in {"GET", "PUT", "POST", "DELETE"} or not path.startswith("/api/floatnote-device/"):
+        raise RuntimeError("Unsupported hub request.")
+    origin = str(HUB.get("origin", "")).rstrip("/")
+    url = origin + path
+    query = args.get("query") or {}
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    headers = {"Authorization": f"Bearer {HUB.get('key', '')}", "Accept": "application/json"}
+    data = None
+    if args.get("body") is not None and method not in {"GET", "DELETE"}:
+        data = json.dumps(args["body"]).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    timeout = min(max(float(args.get("timeout", 10)), 1), 45)
+    ca = HUB.get("ca")
+    if ca:
+        ca = str(Path(ca).expanduser())
+    context = ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
+            raw = response.read()
+            body = json.loads(raw) if raw else {}
+            return {"status": response.status, "body": body}
+    except urllib.error.HTTPError as error:
+        raw = error.read()
+        try:
+            body = json.loads(raw) if raw else {}
+        except ValueError:
+            body = raw.decode("utf-8", "replace")
+        return {"status": error.code, "body": body}
+
+
+# --- app ---------------------------------------------------------------------
+
+class Mote(Gtk.Application):
+    def __init__(self) -> None:
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.window: Gtk.Window | None = None
+        self.view: WebKit2.WebView | None = None
+        self.ready = False
+        self._press = None
+        self._show_when_ready = False
+        self._place_tries = 0
+
+    def do_command_line(self, cmdline) -> int:
+        args = cmdline.get_arguments()[1:]
+        first = self.window is None
+        if first:
+            self._build()
+        if "--background" in args:
+            if first:
+                self.hold()
+            return 0
+        if "--hide" in args:
+            self.hide()
+        elif "--show" in args or first:
+            self.show()
+        else:
+            self.toggle()
+        return 0
+
+    def do_activate(self) -> None:
+        if self.window is None:
+            self._build()
+            self.show()
+        else:
+            self.toggle()
+
+    def _build(self) -> None:
+        self.hold()
+        win = Gtk.Window(title="Mote")
+        self.add_window(win)
+        win.set_wmclass("mote", "mote")
+        win.set_decorated(False)
+        win.set_default_size(440, 600)
+        win.set_keep_above(True)
+        screen = win.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None:
+            win.set_visual(visual)
+        win.set_app_paintable(True)
+        win.connect("delete-event", lambda *_: (self.hide(), True)[1])
+
+        ucm = WebKit2.UserContentManager()
+        ucm.register_script_message_handler("bridge")
+        ucm.connect("script-message-received::bridge", self._on_message)
+        view = WebKit2.WebView.new_with_user_content_manager(ucm)
+        settings = view.get_settings()
+        settings.set_allow_file_access_from_file_urls(True)
+        settings.set_javascript_can_access_clipboard(True)
+        settings.set_enable_developer_extras(DEBUG)
+        settings.set_enable_write_console_messages_to_stdout(DEBUG)
+        settings.set_enable_back_forward_navigation_gestures(False)
+        view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
+        view.connect("decide-policy", self._on_policy)
+        view.connect("context-menu", self._on_context_menu)
+        view.connect("button-press-event", self._on_press)
+        print("mote: loading", WEB, WEB.exists(), flush=True)
+        view.connect("load-changed", lambda v, event: print("mote: load", event, v.get_uri(), flush=True))
+        view.connect("load-failed", lambda v, event, uri, error: print("mote: load failed", event, uri, error, file=sys.stderr, flush=True))
+        view.connect("web-process-terminated", lambda v, reason: print("mote: web process terminated", reason, file=sys.stderr, flush=True))
+        view.load_uri(Gio.File.new_for_path(str(WEB)).get_uri())
+        win.add(view)
+        view.show()
+        self.window, self.view = win, view
+
+        if not GEOMETRY_FILE.exists():
+            geo = load_state().get("geometry")
+            if geo:
+                save_geometry_txt(int(geo["x"]), int(geo["y"]), int(geo["w"]), int(geo["h"]))
+
+    def show(self) -> None:
+        if not self.window:
+            return
+        was_visible = self.window.get_visible()
+        self.window.show()
+        self.window.present_with_time(GLib.get_monotonic_time() // 1000)
+        if not was_visible:
+            self._place_tries = 0
+            GLib.timeout_add(30, self._place)
+        if self.ready:
+            self._emit("shown", {})
+        else:
+            self._show_when_ready = True
+
+    def _place(self) -> bool:
+        client = own_client()
+        if client is None:
+            self._place_tries += 1
+            return self._place_tries < 40
+        address = client["address"]
+        geo = load_state().get("geometry")
+        if geo and on_some_monitor(geo["x"], geo["y"], geo["w"], geo["h"]):
+            x, y, w, h = int(geo["x"]), int(geo["y"]), int(geo["w"]), int(geo["h"])
+            if client.get("size") != [w, h]:
+                _hyprctl("dispatch", f'hl.dsp.window.resize({{ x = {w}, y = {h}, window = "address:{address}" }})')
+            if client.get("at") != [x, y]:
+                _hyprctl("dispatch", f'hl.dsp.window.move({{ x = {x}, y = {y}, window = "address:{address}" }})')
+        else:
+            _hyprctl("dispatch", f'hl.dsp.window.center({{ window = "address:{address}" }})')
+        return False
+
+    def save_geometry(self) -> None:
+        client = own_client()
+        if client and client.get("floating"):
+            (x, y), (w, h) = client["at"], client["size"]
+            state = load_state()
+            state["geometry"] = {"x": x, "y": y, "w": w, "h": h}
+            save_state(state)
+            save_geometry_txt(x, y, w, h)
+
+    def hide(self) -> None:
+        if self.window and self.window.get_visible():
+            self.save_geometry()
+            self._emit("hiding", {})
+            self.window.hide()
+
+    def quit_soon(self) -> bool:
+        if self.window and self.window.get_visible():
+            self.save_geometry()
+        self._emit("hiding", {})
+        GLib.timeout_add(400, lambda: (self.quit(), False)[1])
+        return False
+
+    def toggle(self) -> None:
+        if self.window and self.window.get_visible() and self.window.is_active():
+            self.hide()
+        else:
+            self.show()
+
+    def _on_policy(self, view, decision, kind):
+        if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
+            uri = decision.get_navigation_action().get_request().get_uri()
+            if uri.startswith("file://") and uri.split("#")[0].endswith("/web/index.html"):
+                return False
+            decision.ignore()
+            if re.match(r"^(https?|mailto):", uri):
+                Gio.AppInfo.launch_default_for_uri(uri, None)
+            return True
+        if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
+            decision.ignore()
+            return True
+        return False
+
+    def _on_context_menu(self, view, menu, event, hit):
+        actions = WebKit2.ContextMenuAction
+        keep = {
+            getattr(actions, name)
+            for name in (
+                "COPY", "CUT", "PASTE", "PASTE_AS_PLAIN_TEXT", "SELECT_ALL", "DELETE",
+                "SPELLING_GUESS", "NO_GUESSES_FOUND", "IGNORE_SPELLING", "LEARN_SPELLING",
+                "UNICODE", "INPUT_METHODS", "INSPECT_ELEMENT",
+            )
+            if hasattr(actions, name)
+        }
+        for item in list(menu.get_items()):
+            action = item.get_stock_action()
+            if action not in keep or (action == getattr(actions, "INSPECT_ELEMENT", None) and not DEBUG):
+                menu.remove(item)
+        return menu.get_n_items() == 0
+
+    def _on_press(self, view, event):
+        self._press = (event.button, int(event.x_root), int(event.y_root), event.time)
+        return False
+
+    def _on_load(self, view, event):
+        print("mote: load", int(event), view.get_uri(), file=sys.stderr, flush=True)
+
+    def _on_load_failed(self, view, event, uri, error):
+        print("mote: load-failed", int(event), uri, error, file=sys.stderr, flush=True)
+        return False
+
+    def _emit(self, name: str, data) -> None:
+        self._js(f"window.__bridge && window.__bridge.event({json.dumps(name)}, {json.dumps(data)})")
+
+    def _js(self, code: str) -> None:
+        if self.view is None:
+            return
+        if hasattr(self.view, "evaluate_javascript"):
+            self.view.evaluate_javascript(code, -1, None, None, None, None, None)
+        else:
+            self.view.run_javascript(code, None, None, None)
+
+    def _resolve(self, mid: int, ok: bool, out) -> bool:
+        self._js(f"window.__bridge.resolve({int(mid)}, {json.dumps(ok)}, {json.dumps(out)})")
+        return False
+
+    def _on_message(self, ucm, result) -> None:
+        try:
+            value = result.get_js_value() if hasattr(result, "get_js_value") else result
+            msg = json.loads(value.to_string())
+        except Exception as error:  # noqa: BLE001
+            print("mote: bad message", error, file=sys.stderr)
+            return
+        mid, cmd, args = msg.get("id"), msg.get("cmd"), msg.get("args") or {}
+        if DEBUG:
+            print("mote: js", cmd, flush=True)
+        if cmd == "hubFetch":
+            if mid is not None:
+                threading.Thread(target=self._fetch, args=(mid, args), daemon=True).start()
+            return
+        try:
+            ok, out = True, self._dispatch(cmd, args)
+        except Exception as error:  # noqa: BLE001
+            ok, out = False, str(error)
+        if mid is not None:
+            self._resolve(mid, ok, out)
+
+    def _fetch(self, mid: int, args: dict) -> None:
+        try:
+            ok, out = True, _hub_fetch(args)
+        except Exception as error:  # noqa: BLE001
+            ok, out = False, str(error)
+        GLib.idle_add(self._resolve, mid, ok, out)
+
+    def _dispatch(self, cmd: str, args: dict):
+        if cmd == "ready":
+            self.ready = True
+            if self._show_when_ready:
+                self._show_when_ready = False
+                GLib.idle_add(lambda: (self._emit("shown", {}), False)[1])
+            state = load_state()
+            return {
+                "state": state,
+                "notesDir": str(NOTES_DIR),
+                "loginEnabled": login_enabled(),
+                "appearance": state.get("appearance")
+                or os.environ.get("MOTE_APPEARANCE")
+                or os.environ.get("FLOATNOTE_APPEARANCE")
+                or "system",
+                "darkColors": wrayth_palette(),
+                "sync": "js",
+            }
+        if cmd == "list":
+            return list_notes()
+        if cmd == "read":
+            return read_note(args["id"])
+        if cmd == "write":
+            return write_note(args["id"], args["md"], args.get("mtime"))
+        if cmd == "create":
+            return create_note()
+        if cmd == "delete":
+            delete_note(args["id"], args.get("mtime"))
+            return True
+        if cmd == "state":
+            state = load_state()
+            state.update(args.get("state") or {})
+            save_state(state)
+            return True
+        if cmd == "deleted":
+            return list_deleted()
+        if cmd == "restore":
+            return restore_note(args["id"])
+        if cmd == "conflict":
+            return conflict_note(args["id"], args["md"])
+        if cmd == "hash":
+            return _hash(args.get("md", ""))
+        if cmd == "zoom":
+            if self.view:
+                self.view.set_zoom_level(max(0.5, min(2.5, float(args["level"]))))
+            return True
+        if cmd == "copy":
+            clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clipboard.set_text(args["text"], -1)
+            clipboard.store()
+            return True
+        if cmd == "openFolder":
+            NOTES_DIR.mkdir(parents=True, exist_ok=True)
+            Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(str(NOTES_DIR)).get_uri(), None)
+            return True
+        if cmd == "openUrl":
+            if re.match(r"^(https?|mailto):", args["url"]):
+                Gio.AppInfo.launch_default_for_uri(args["url"], None)
+            return True
+        if cmd == "hide":
+            GLib.idle_add(lambda: (self.hide(), False)[1])
+            return True
+        if cmd == "drag":
+            if self._press and self.window:
+                button, x, y, stamp = self._press
+                self.window.begin_move_drag(button, x, y, stamp)
+            return True
+        if cmd == "quit":
+            GLib.idle_add(lambda: (self.quit_soon(), False)[1])
+            return True
+        if cmd == "hub":
+            return {"enabled": HUB is not None, "origin": (HUB or {}).get("origin", "")}
+        if cmd == "syncLoad":
+            try:
+                return json.loads(SYNC_FILE.read_text())
+            except (OSError, ValueError):
+                return None
+        if cmd == "syncSave":
+            SYNC_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = SYNC_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(args["journal"], indent=2))
+            os.replace(tmp, SYNC_FILE)
+            return True
+        if cmd == "enableAutostart":
+            set_login(True)
+            return True
+        if cmd == "disableAutostart":
+            set_login(False)
+            return True
+        if cmd == "log":
+            print("mote[js]:", args.get("msg"), file=sys.stderr)
+            return True
+        raise ValueError(f"unknown command {cmd!r}")
+
+
+def main() -> int:
+    GLib.set_prgname("mote")
+    app = Mote()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, app.quit_soon)
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,1164 @@
+// Mote for macOS: a floating Markdown note from Agentum. It uses the same
+// window.webkit.messageHandlers.bridge protocol as the Linux host, so both
+// platforms run the editor from agentum/plugins/floatnote/web unchanged.
+
+import Cocoa
+import WebKit
+import Carbon
+import CryptoKit
+import Security
+
+// MARK: - Paths
+
+let home = FileManager.default.homeDirectoryForCurrentUser
+let configDir = home.appendingPathComponent("Library/Application Support/dev.agentum.floatnote", isDirectory: true)
+let deviceFile = configDir.appendingPathComponent("device.json")
+let syncFile = configDir.appendingPathComponent("sync-mote.json")
+let legacyConfigDir = home.appendingPathComponent("Library/Application Support/floatnote", isDirectory: true)
+let legacyStateFile = home.appendingPathComponent(".local/state/floatnote/state.json")
+let loginItem = home.appendingPathComponent("Library/LaunchAgents/dev.agentum.mote.plist")
+
+struct HubConfig {
+    let origin: URL
+    let key: String
+    let ca: URL?
+}
+
+struct DeviceConfig {
+    let notesDir: URL?
+    let hub: HubConfig?
+}
+
+func readJSON(_ url: URL) -> [String: Any]? {
+    guard let data = try? Data(contentsOf: url),
+          let object = try? JSONSerialization.jsonObject(with: data),
+          let dict = object as? [String: Any] else { return nil }
+    return dict
+}
+
+func loadDevice() -> DeviceConfig {
+    guard let data = try? Data(contentsOf: deviceFile),
+          let object = try? JSONSerialization.jsonObject(with: data),
+          let dict = object as? [String: Any] else {
+        return DeviceConfig(notesDir: nil, hub: nil)
+    }
+    let notes = (dict["notes_dir"] as? String).map {
+        URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL
+    }
+    var hub: HubConfig?
+    if let raw = dict["hub"] as? [String: Any],
+       let origin = (raw["origin"] as? String).flatMap(URL.init(string:)),
+       let key = raw["key"] as? String,
+       !key.isEmpty,
+       origin.scheme?.lowercased() == "https" {
+        let ca = (raw["ca"] as? String).map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        hub = HubConfig(origin: origin, key: key, ca: ca)
+    }
+    return DeviceConfig(notesDir: notes, hub: hub)
+}
+
+let device = loadDevice()
+
+let notesDir: URL = {
+    for key in ["MOTE_DIR", "FLOATNOTE_DIR"] {
+        if let path = ProcessInfo.processInfo.environment[key], !path.isEmpty {
+            return URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+        }
+    }
+    if let dir = device.notesDir { return dir }
+    return home.appendingPathComponent("Documents/Notes", isDirectory: true)
+}()
+
+let stateFile = configDir.appendingPathComponent("state.json")
+
+struct FloatnoteError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+// MARK: - Note ids and text (mirrors floatnote/floatnote/app.py)
+
+let idRegex = try! NSRegularExpression(pattern: #"^[A-Za-z0-9._ -]+$"#)
+
+func validID(_ id: String) -> Bool {
+    guard !id.isEmpty, !id.hasPrefix(".") else { return false }
+    return idRegex.firstMatch(in: id, range: NSRange(id.startIndex..<id.endIndex, in: id)) != nil
+}
+
+func notePath(_ id: String) throws -> URL {
+    guard validID(id) else { throw FloatnoteError("bad note id: \(id)") }
+    return notesDir.appendingPathComponent("\(id).md")
+}
+
+let leadRegex = try! NSRegularExpression(pattern: #"^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)"#)
+let markRegex = try! NSRegularExpression(pattern: #"[*_~`]"#)
+
+func replacing(_ re: NSRegularExpression, in s: String, with template: String) -> String {
+    re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..<s.endIndex, in: s), withTemplate: template)
+}
+
+func titleOf(_ text: String) -> String {
+    for raw in text.components(separatedBy: .newlines) {
+        var line = replacing(leadRegex, in: raw, with: "")
+        line = replacing(markRegex, in: line, with: "")
+        line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !line.isEmpty { return String(line.prefix(120)) }
+    }
+    return ""
+}
+
+func subtitleOf(_ text: String) -> String {
+    var seen = false
+    for line in text.components(separatedBy: .newlines) {
+        if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+        if seen { return titleOf(line) }
+        seen = true
+    }
+    return ""
+}
+
+// MARK: - Storage (mirrors floatnote/floatnote/app.py)
+
+func readText(_ url: URL) -> String {
+    guard let data = try? Data(contentsOf: url) else { return "" }
+    return String(decoding: data, as: UTF8.self)
+}
+
+func mtime(_ url: URL) -> Double {
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+          let date = attrs[.modificationDate] as? Date else { return 0 }
+    return date.timeIntervalSince1970
+}
+
+func sha256(_ md: String) -> String {
+    SHA256.hash(data: Data(md.utf8)).map { String(format: "%02x", $0) }.joined()
+}
+
+func entry(_ url: URL) -> [String: Any]? {
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+          let date = attrs[.modificationDate] as? Date else { return nil }
+    let full = readText(url)
+    let text = String(full.prefix(4000))
+    return [
+        "id": url.deletingPathExtension().lastPathComponent,
+        "title": titleOf(text),
+        "sub": subtitleOf(text),
+        "body": text,
+        "mtime": date.timeIntervalSince1970,
+        "hash": sha256(full),
+    ]
+}
+
+func listNotes() -> [[String: Any]] {
+    let fm = FileManager.default
+    try? fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
+    guard let names = try? fm.contentsOfDirectory(atPath: notesDir.path) else { return [] }
+    var out: [[String: Any]] = []
+    for name in names where name.hasSuffix(".md") && !name.hasPrefix(".") {
+        let id = String(name.dropLast(3))
+        guard validID(id) else { continue }
+        if let e = entry(notesDir.appendingPathComponent(name)) { out.append(e) }
+    }
+    out.sort { ($0["mtime"] as? Double ?? 0) > ($1["mtime"] as? Double ?? 0) }
+    return out
+}
+
+func readNote(_ id: String) throws -> [String: Any] {
+    let p = try notePath(id)
+    guard FileManager.default.fileExists(atPath: p.path) else {
+        return ["id": id, "md": "", "mtime": 0.0, "hash": sha256("")]
+    }
+    let md = readText(p)
+    return ["id": id, "md": md, "mtime": mtime(p), "hash": sha256(md)]
+}
+
+@discardableResult
+func writeNote(_ id: String, _ md: String, base: Double? = nil) throws -> [String: Any] {
+    let p = try notePath(id)
+    try FileManager.default.createDirectory(at: p.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let base {
+        let current = try readNote(id)
+        let currentMtime = current["mtime"] as? Double ?? 0
+        if abs(currentMtime - base) > 0.000001 {
+            return ["conflict": current]
+        }
+    }
+    try Data(md.utf8).write(to: p, options: .atomic)
+    return ["mtime": mtime(p)]
+}
+
+func conflictNote(_ id: String, _ md: String) throws -> String {
+    let df = DateFormatter()
+    df.locale = Locale(identifier: "en_US_POSIX")
+    df.dateFormat = "yyyy-MM-dd HH.mm.ss"
+    let base = String("\(id) conflict \(df.string(from: Date()))".prefix(190))
+    var copy = base
+    var n = 2
+    while FileManager.default.fileExists(atPath: try notePath(copy).path) {
+        copy = "\(base) \(n)"
+        n += 1
+    }
+    _ = try writeNote(copy, md)
+    return copy
+}
+
+func createNote() throws -> String {
+    let fm = FileManager.default
+    try fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
+    let df = DateFormatter()
+    df.locale = Locale(identifier: "en_US_POSIX")
+    df.dateFormat = "yyyy-MM-dd HH.mm.ss"
+    let base = df.string(from: Date())
+    var id = base
+    var n = 1
+    while fm.fileExists(atPath: try notePath(id).path) {
+        n += 1
+        id = "\(base) \(n)"
+    }
+    try Data().write(to: try notePath(id))
+    return id
+}
+
+func deleteNote(_ id: String, base: Double? = nil) throws {
+    let fm = FileManager.default
+    let p = try notePath(id)
+    guard fm.fileExists(atPath: p.path) else {
+        if let base, abs(base) > 0.000001 { throw FloatnoteError("This note changed on another device.") }
+        return
+    }
+    if let base, abs(mtime(p) - base) > 0.000001 {
+        throw FloatnoteError("This note changed on another device.")
+    }
+    if readText(p).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        try fm.removeItem(at: p)
+        return
+    }
+    let deletedDir = notesDir.appendingPathComponent(".deleted", isDirectory: true)
+    try fm.createDirectory(at: deletedDir, withIntermediateDirectories: true)
+    var dest = deletedDir.appendingPathComponent(p.lastPathComponent)
+    var n = 1
+    while fm.fileExists(atPath: dest.path) {
+        n += 1
+        dest = deletedDir.appendingPathComponent("\(p.deletingPathExtension().lastPathComponent) (\(n)).md")
+    }
+    try fm.moveItem(at: p, to: dest)
+    try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
+}
+
+func listDeleted() -> [[String: Any]] {
+    let fm = FileManager.default
+    let deletedDir = notesDir.appendingPathComponent(".deleted", isDirectory: true)
+    guard fm.fileExists(atPath: deletedDir.path),
+          let names = try? fm.contentsOfDirectory(atPath: deletedDir.path) else { return [] }
+    let cutoff = Date().timeIntervalSince1970 - 30 * 86_400
+    var out: [[String: Any]] = []
+    for name in names where name.hasSuffix(".md") && !name.hasPrefix(".") {
+        let p = deletedDir.appendingPathComponent(name)
+        if mtime(p) < cutoff {
+            try? fm.removeItem(at: p)
+            continue
+        }
+        if let e = entry(p) { out.append(e) }
+    }
+    out.sort { ($0["mtime"] as? Double ?? 0) > ($1["mtime"] as? Double ?? 0) }
+    return out
+}
+
+func restoreNote(_ deletedID: String) throws -> String {
+    guard validID(deletedID) else { throw FloatnoteError("bad id") }
+    let fm = FileManager.default
+    let src = notesDir.appendingPathComponent(".deleted", isDirectory: true)
+        .appendingPathComponent("\(deletedID).md")
+    guard fm.fileExists(atPath: src.path) else { throw FloatnoteError("no such deleted note") }
+    var id = deletedID
+    while fm.fileExists(atPath: try notePath(id).path) { id += " restored" }
+    let dest = try notePath(id)
+    try fm.moveItem(at: src, to: dest)
+    try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
+    return id
+}
+
+// MARK: - State
+
+func loadState() -> [String: Any] {
+    for file in [stateFile, legacyConfigDir.appendingPathComponent("state.json"), legacyStateFile] {
+        if let data = try? Data(contentsOf: file),
+           let obj = try? JSONSerialization.jsonObject(with: data),
+           let dict = obj as? [String: Any] {
+            return dict
+        }
+    }
+    return [:]
+}
+
+func saveState(_ state: [String: Any]) {
+    do {
+        try FileManager.default.createDirectory(at: stateFile.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: stateFile, options: .atomic)
+    } catch {
+        NSLog("mote: could not save state: \(error)")
+    }
+}
+
+func mergedState(_ patch: [String: Any]) -> [String: Any] {
+    var state = loadState()
+    for (key, value) in patch { state[key] = value }
+    return state
+}
+
+func saveSync(_ value: Any) throws {
+    let data = try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])
+    try FileManager.default.createDirectory(at: syncFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: syncFile, options: .atomic)
+}
+
+func autostartEnabled() -> Bool {
+    FileManager.default.fileExists(atPath: loginItem.path)
+}
+
+func runLaunchctl(_ arguments: [String]) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    process.arguments = arguments
+    try? process.run()
+    process.waitUntilExit()
+}
+
+func enableAutostart() throws {
+    let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
+    let plist: [String: Any] = [
+        "Label": "dev.agentum.mote",
+        "ProgramArguments": [executable, "--background"],
+        "RunAtLoad": true,
+        "KeepAlive": false,
+        "LimitLoadToSessionType": "Aqua",
+        "ProcessType": "Interactive",
+    ]
+    let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+    try FileManager.default.createDirectory(at: loginItem.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try data.write(to: loginItem, options: .atomic)
+    let uid = getuid()
+    runLaunchctl(["bootout", "gui/\(uid)/dev.agentum.mote"])
+    runLaunchctl(["bootstrap", "gui/\(uid)", loginItem.path])
+}
+
+func disableAutostart() {
+    let uid = getuid()
+    runLaunchctl(["bootout", "gui/\(uid)/dev.agentum.mote"])
+    try? FileManager.default.removeItem(at: loginItem)
+}
+
+// MARK: - Theme (Circuit dark / light, plus Wrayth's kitty colours in dark mode)
+
+enum AppearancePreference: String, CaseIterable {
+    case system, light, dark
+
+    var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+}
+
+let circuitDarkPalette: [String: String] = [
+    "ground": "#0B0D10", "deep": "#05070A", "text": "#C9D1D9", "bright": "#E6EDF3",
+    "dim": "#7D8894", "mute": "#56606B", "accent": "#FF3B45", "signal": "#4FC3C9",
+    "alert": "#E8E03A", "hair": "#2A323C",
+]
+
+// Same roles as the Wrayth Circuit palette, inverted for a light desktop.
+let circuitLightPalette: [String: String] = [
+    "ground": "#F7F8FA", "deep": "#DDE3EA", "text": "#24292F", "bright": "#0B0D10",
+    "dim": "#5B6673", "mute": "#8A94A1", "accent": "#D92D3A", "signal": "#0E8A94",
+    "alert": "#9A7B00", "hair": "#D9DEE6",
+]
+
+let kittyKeys: [String: String] = [
+    "background": "ground", "color0": "deep", "foreground": "text", "color15": "bright",
+    "inactive_tab_foreground": "dim", "color8": "mute", "color1": "accent",
+    "color2": "signal", "color3": "alert", "inactive_border_color": "hair",
+]
+
+func wraythOverrides(_ palette: inout [String: String]) {
+    let file = home.appendingPathComponent(".config/kitty/wrayth-colors.conf")
+    guard let text = try? String(contentsOf: file, encoding: .utf8) else { return }
+    for line in text.components(separatedBy: .newlines) {
+        let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        guard parts.count >= 2, let key = kittyKeys[parts[0]] else { continue }
+        if parts[1].range(of: #"^#[0-9A-Fa-f]{6}$"#, options: .regularExpression) != nil {
+            palette[key] = parts[1].uppercased()
+        }
+    }
+}
+
+func themePayload(dark: Bool) -> [String: Any] {
+    var palette = dark ? circuitDarkPalette : circuitLightPalette
+    if dark { wraythOverrides(&palette) }
+    return ["colors": palette, "font": ["family": "JetBrains Mono", "px": 14.7]]
+}
+
+func darkOverrides() -> [String: String] {
+    var colors: [String: String] = [:]
+    wraythOverrides(&colors)
+    return colors
+}
+
+func nsColor(_ hex: String) -> NSColor {
+    var value = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.hasPrefix("#") { value.removeFirst() }
+    guard value.count == 6, let rgb = UInt32(value, radix: 16) else { return .black }
+    return NSColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255.0,
+                   green: CGFloat((rgb >> 8) & 0xFF) / 255.0,
+                   blue: CGFloat(rgb & 0xFF) / 255.0,
+                   alpha: 1)
+}
+
+// MARK: - JSON helpers
+
+func jsonString(_ value: Any) -> String {
+    if value is NSNull { return "null" }
+    if let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
+       let text = String(data: data, encoding: .utf8) {
+        return text
+    }
+    return "null"
+}
+
+// MARK: - Bridge commands
+
+enum CommandDispatch {
+    static func run(_ cmd: String, _ args: [String: Any], app: AppDelegate?) throws -> Any {
+        switch cmd {
+        case "ready":
+            let state = loadState()
+            return [
+                "state": state,
+                "notesDir": notesDir.path,
+                "loginEnabled": autostartEnabled(),
+                "appearance": (state["appearance"] as? String) ?? app?.appearancePref.rawValue ?? "system",
+                "darkColors": darkOverrides(),
+                "sync": "js",
+            ]
+        case "list":
+            return listNotes()
+        case "read":
+            guard let id = args["id"] as? String else { throw FloatnoteError("missing id") }
+            return try readNote(id)
+        case "write":
+            guard let id = args["id"] as? String, let md = args["md"] as? String else {
+                throw FloatnoteError("missing id or md")
+            }
+            return try writeNote(id, md, base: (args["mtime"] as? NSNumber)?.doubleValue)
+        case "create":
+            return try createNote()
+        case "delete":
+            guard let id = args["id"] as? String else { throw FloatnoteError("missing id") }
+            try deleteNote(id, base: (args["mtime"] as? NSNumber)?.doubleValue)
+            return true
+        case "state":
+            if let patch = args["state"] as? [String: Any] {
+                saveState(mergedState(patch))
+                if let raw = patch["appearance"] as? String, let pref = AppearancePreference(rawValue: raw) {
+                    app?.appearancePref = pref
+                    app?.applyAppearance()
+                }
+            }
+            return true
+        case "deleted":
+            return listDeleted()
+        case "restore":
+            guard let id = args["id"] as? String else { throw FloatnoteError("missing id") }
+            return try restoreNote(id)
+        case "zoom":
+            app?.setZoom((args["level"] as? NSNumber)?.doubleValue ?? 1)
+            return true
+        case "copy":
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(args["text"] as? String ?? "", forType: .string)
+            return true
+        case "openFolder":
+            try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(notesDir)
+            return true
+        case "openUrl":
+            guard let raw = args["url"] as? String,
+                  let url = URL(string: raw),
+                  let scheme = url.scheme?.lowercased(),
+                  ["http", "https", "mailto"].contains(scheme) else { return true }
+            NSWorkspace.shared.open(url)
+            return true
+        case "hide":
+            app?.hideWindow()
+            return true
+        case "drag":
+            app?.dragWindow()
+            return true
+        case "quit":
+            app?.quitApp()
+            return true
+        case "enableAutostart":
+            try enableAutostart()
+            return true
+        case "disableAutostart":
+            disableAutostart()
+            return true
+        case "hub":
+            return ["enabled": device.hub != nil, "origin": device.hub?.origin.absoluteString ?? ""]
+        case "syncLoad":
+            if let saved = readJSON(syncFile) { return saved }
+            return NSNull()
+        case "syncSave":
+            guard let journal = args["journal"] else { throw FloatnoteError("missing journal") }
+            try saveSync(journal)
+            return true
+        case "conflict":
+            guard let id = args["id"] as? String, let md = args["md"] as? String else {
+                throw FloatnoteError("missing id or md")
+            }
+            return try conflictNote(id, md)
+        case "hash":
+            return sha256(args["md"] as? String ?? "")
+        case "log":
+            if let msg = args["msg"] { NSLog("mote[js]: \(msg)") }
+            return true
+        default:
+            throw FloatnoteError("unknown command \(cmd)")
+        }
+    }
+}
+
+final class Bridge: NSObject, WKScriptMessageHandler {
+    weak var app: AppDelegate?
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard let text = message.body as? String,
+              let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data),
+              let msg = obj as? [String: Any] else {
+            NSLog("mote: bad bridge message")
+            return
+        }
+        let id = (msg["id"] as? NSNumber)?.intValue
+        let cmd = msg["cmd"] as? String ?? ""
+        let args = msg["args"] as? [String: Any] ?? [:]
+        if cmd == "hubFetch", let id {
+            app?.hubFetch(args) { ok, out in
+                DispatchQueue.main.async { app?.resolve(id, ok: ok, out: out) }
+            }
+            return
+        }
+        var ok = true
+        var out: Any = NSNull()
+        do {
+            out = try CommandDispatch.run(cmd, args, app: app)
+        } catch {
+            ok = false
+            out = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        }
+        if let id { app?.resolve(id, ok: ok, out: out) }
+        if cmd == "ready" { app?.becameReady() }
+    }
+}
+
+// MARK: - Window
+
+final class NotePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+/// AppKit has no appearance-change notification; views get this callback.
+final class AppearanceView: NSView {
+    var onChange: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onChange?()
+    }
+}
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
+    var panel: NotePanel!
+    var webView: WKWebView!
+    var statusItem: NSStatusItem!
+    var hotKeyRef: EventHotKeyRef?
+    var ready = false
+    var showWhenReady = false
+    var startedHidden = CommandLine.arguments.contains("--background")
+    var geometryTimer: Timer?
+    var appearancePref: AppearancePreference = .system
+    var containerView: NSView!
+    var appearanceMenu: NSMenu?
+    var cardColor = NSColor(srgbRed: 11.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, alpha: 1)
+    var applyingAppearance = false
+
+    var appearanceValue: String { appearancePref.rawValue }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let raw = ProcessInfo.processInfo.environment["MOTE_APPEARANCE"] ?? ProcessInfo.processInfo.environment["FLOATNOTE_APPEARANCE"],
+           let pref = AppearancePreference(rawValue: raw) {
+            appearancePref = pref
+        } else if let raw = loadState()["appearance"] as? String,
+                  let pref = AppearancePreference(rawValue: raw) {
+            appearancePref = pref
+        }
+
+        buildWindow()
+        buildStatusItem()
+        registerHotKey()
+        NSLog("mote: launch hidden=\(startedHidden) appearance=\(appearancePref.rawValue) frame=\(panel.frame) visible=\(panel.isVisible)")
+        // Do not flash an empty web view: becameReady() shows the window once the
+        // page has painted. A hotkey press before that shows it early.
+        if !startedHidden { showWhenReady = true }
+    }
+
+    func buildWindow() {
+        var frame = NSRect(x: 0, y: 0, width: 440, height: 600)
+        if let visible = NSScreen.main?.visibleFrame {
+            frame = NSRect(x: visible.midX - 220, y: visible.midY - 300, width: 440, height: 600)
+        }
+        if let geo = loadState()["geometry"] as? [String: Any],
+           let x = geo["x"] as? NSNumber, let y = geo["y"] as? NSNumber,
+           let w = geo["w"] as? NSNumber, let h = geo["h"] as? NSNumber {
+            frame = NSRect(x: x.doubleValue, y: y.doubleValue, width: w.doubleValue, height: h.doubleValue)
+        }
+        frame = clampToScreen(frame)
+
+        panel = NotePanel(contentRect: frame,
+                          styleMask: [.borderless, .fullSizeContentView],
+                          backing: .buffered,
+                          defer: false)
+        panel.isFloatingPanel = true
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isMovableByWindowBackground = true
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        panel.title = "Mote"
+
+        let opaque = ProcessInfo.processInfo.environment["FLOATNOTE_OPAQUE"] == "1"
+        cardColor = nsColor(selectedPalette()["ground"] ?? "#0B0D10")
+        panel.isOpaque = opaque
+        panel.backgroundColor = opaque ? cardColor : .clear
+
+        let container = AppearanceView(frame: NSRect(x: 0, y: 0, width: frame.width, height: frame.height))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = cardColor.cgColor
+        container.layer?.cornerRadius = 12
+        container.layer?.masksToBounds = true
+        container.autoresizingMask = [.width, .height]
+        container.onChange = { [weak self] in self?.systemAppearanceChanged() }
+        panel.contentView = container
+        containerView = container
+
+        if ProcessInfo.processInfo.environment["FLOATNOTE_BLUR"] == "1" {
+            let blur = NSVisualEffectView(frame: container.bounds)
+            blur.material = .hudWindow
+            blur.blendingMode = .behindWindow
+            blur.state = .active
+            blur.autoresizingMask = [.width, .height]
+            container.addSubview(blur)
+        }
+
+        let config = WKWebViewConfiguration()
+        let userContent = WKUserContentController()
+        let bridge = Bridge()
+        bridge.app = self
+        userContent.add(bridge, name: "bridge")
+        config.userContentController = userContent
+
+        webView = WKWebView(frame: container.bounds, configuration: config)
+        webView.autoresizingMask = [.width, .height]
+        webView.navigationDelegate = self
+        webView.allowsBackForwardNavigationGestures = false
+        webView.underPageBackgroundColor = cardColor
+        webView.setValue(true, forKey: "drawsBackground")
+        container.addSubview(webView)
+
+        guard let resourceURL = Bundle.main.resourceURL else {
+            NSLog("mote: no resource URL")
+            return
+        }
+        let index = resourceURL.appendingPathComponent("web/index.html")
+        NSLog("mote: loading \(index.path)")
+        webView.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+        applyAppearance()
+    }
+
+    // MARK: Appearance
+
+    func isDarkAppearance() -> Bool {
+        switch appearancePref {
+        case .light: return false
+        case .dark: return true
+        case .system:
+            return NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        }
+    }
+
+    func selectedPalette() -> [String: String] {
+        let dark = isDarkAppearance()
+        var palette = dark ? circuitDarkPalette : circuitLightPalette
+        if dark { wraythOverrides(&palette) }
+        return palette
+    }
+
+    func applyAppearance() {
+        guard !applyingAppearance else { return }
+        applyingAppearance = true
+        defer { applyingAppearance = false }
+
+        switch appearancePref {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+
+        cardColor = nsColor(selectedPalette()["ground"] ?? "#0B0D10")
+        containerView?.layer?.backgroundColor = cardColor.cgColor
+        if panel != nil {
+            let opaque = ProcessInfo.processInfo.environment["FLOATNOTE_OPAQUE"] == "1"
+            panel.isOpaque = opaque
+            panel.backgroundColor = opaque ? cardColor : .clear
+        }
+        webView?.underPageBackgroundColor = cardColor
+        updateAppearanceMenu()
+
+        if ready {
+            emit("preferences", ["appearance": appearancePref.rawValue, "state": loadState()])
+        }
+    }
+
+    func setAppearance(_ pref: AppearancePreference) {
+        appearancePref = pref
+        saveState(mergedState(["appearance": pref.rawValue]))
+        applyAppearance()
+    }
+
+    func updateAppearanceMenu() {
+        appearanceMenu?.items.forEach {
+            $0.state = (($0.representedObject as? String) == appearancePref.rawValue) ? .on : .off
+        }
+    }
+
+    func systemAppearanceChanged() {
+        guard appearancePref == .system, !applyingAppearance else { return }
+        applyAppearance()
+    }
+
+    @objc func setAppearanceFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let pref = AppearancePreference(rawValue: raw) else { return }
+        setAppearance(pref)
+    }
+
+    func clampToScreen(_ rect: NSRect) -> NSRect {
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        if NSScreen.screens.contains(where: { $0.frame.contains(center) }) { return rect }
+        if let visible = NSScreen.main?.visibleFrame {
+            return NSRect(x: visible.midX - rect.width / 2,
+                          y: visible.midY - rect.height / 2,
+                          width: rect.width, height: rect.height)
+        }
+        return rect
+    }
+
+    // MARK: Hotkey
+
+    func registerHotKey() {
+        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                                      eventKind: UInt32(kEventHotKeyPressed))
+        let handler: EventHandlerUPP = { _, _, userData in
+            guard let userData else { return OSStatus(eventNotHandledErr) }
+            let app = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
+            app.toggle()
+            return noErr
+        }
+        InstallEventHandler(GetApplicationEventTarget(), handler, 1, &eventType,
+                            Unmanaged.passUnretained(self).toOpaque(), nil)
+
+        let hotKeyID = EventHotKeyID(signature: OSType(0x464C4E54), id: 1) // 'FLNT'
+        let status = RegisterEventHotKey(UInt32(kVK_ANSI_Quote),
+                                         UInt32(cmdKey | shiftKey),
+                                         hotKeyID,
+                                         GetApplicationEventTarget(),
+                                         0,
+                                         &hotKeyRef)
+        NSLog("mote: hotkey status=\(status) registered=\(hotKeyRef != nil)")
+    }
+
+    // MARK: Status item
+
+    func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = statusItem.button {
+            let image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Mote")
+            image?.isTemplate = true
+            button.image = image
+        }
+        let menu = NSMenu()
+        let show = NSMenuItem(title: "Show Mote", action: #selector(showFromMenu), keyEquivalent: "")
+        show.target = self
+        menu.addItem(show)
+        let folder = NSMenuItem(title: "Open Notes Folder", action: #selector(openFolderFromMenu), keyEquivalent: "")
+        folder.target = self
+        menu.addItem(folder)
+
+        let appearanceItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
+        let appearanceSubmenu = NSMenu()
+        for pref in AppearancePreference.allCases {
+            let item = NSMenuItem(title: pref.title, action: #selector(setAppearanceFromMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = pref.rawValue
+            appearanceSubmenu.addItem(item)
+        }
+        appearanceItem.submenu = appearanceSubmenu
+        appearanceMenu = appearanceSubmenu
+        menu.addItem(appearanceItem)
+
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit Mote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(quit)
+        statusItem.menu = menu
+        updateAppearanceMenu()
+    }
+
+    @objc func showFromMenu() { showWindow() }
+
+    @objc func openFolderFromMenu() {
+        try? FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(notesDir)
+    }
+
+    // MARK: Show / hide
+
+    func toggle() {
+        NSLog("mote: toggle visible=\(panel.isVisible) key=\(panel.isKeyWindow) active=\(NSApp.isActive)")
+        if panel.isVisible { hideWindow() } else { showWindow() }
+    }
+
+    func showWindow() {
+        if !ready { showWhenReady = true }
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
+        NSLog("mote: showWindow ready=\(ready) visible=\(panel.isVisible) activeSpace=\(panel.isOnActiveSpace) frame=\(panel.frame)")
+        if ready { emit("shown", [:]) }
+    }
+
+    func hideWindow() {
+        guard panel.isVisible else { return }
+        NSLog("mote: hideWindow")
+        saveGeometry()
+        emit("hiding", [:])
+        panel.orderOut(nil)
+    }
+
+    func becameReady() {
+        ready = true
+        NSLog("mote: becameReady visible=\(panel.isVisible) activeSpace=\(panel.isOnActiveSpace)")
+        if ProcessInfo.processInfo.environment["FLOATNOTE_DEBUG_THEME"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                let js = """
+                JSON.stringify({
+                  appearance: "\(self.appearancePref.rawValue)",
+                  dark: \(self.isDarkAppearance()),
+                  appBg: getComputedStyle(document.getElementById("app")).backgroundColor,
+                  bodyBg: getComputedStyle(document.body).backgroundColor,
+                  ground: getComputedStyle(document.documentElement).getPropertyValue("--ground"),
+                  deep: getComputedStyle(document.documentElement).getPropertyValue("--deep"),
+                  text: getComputedStyle(document.documentElement).getPropertyValue("--text"),
+                  bright: getComputedStyle(document.documentElement).getPropertyValue("--bright")
+                })
+                """
+                self.webView.evaluateJavaScript(js) { result, error in
+                    NSLog("mote: theme debug \(result ?? "nil") \(error?.localizedDescription ?? "")")
+                }
+            }
+        }
+        if showWhenReady || !startedHidden {
+            showWhenReady = false
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            panel.orderFrontRegardless()
+            emit("shown", [:])
+        }
+    }
+
+    func dragWindow() {
+        guard let event = NSApp.currentEvent else { return }
+        // Swift does not import -performWindowDragWithEvent:, so call it directly.
+        let selector = NSSelectorFromString("performWindowDragWithEvent:")
+        if panel.responds(to: selector) {
+            _ = panel.perform(selector, with: event)
+        }
+    }
+
+    func setZoom(_ level: Double) {
+        webView.pageZoom = CGFloat(max(0.5, min(2.5, level)))
+    }
+
+    // MARK: Geometry
+
+    func saveGeometry() {
+        guard panel != nil else { return }
+        let frame = panel.frame
+        saveState(mergedState([
+            "geometry": ["x": frame.origin.x, "y": frame.origin.y,
+                        "w": frame.width, "h": frame.height],
+        ]))
+    }
+
+    func scheduleGeometrySave() {
+        geometryTimer?.invalidate()
+        geometryTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            self?.saveGeometry()
+        }
+    }
+
+    func windowDidMove(_ notification: Notification) { scheduleGeometrySave() }
+    func windowDidResize(_ notification: Notification) { scheduleGeometrySave() }
+
+    func applicationWillTerminate(_ notification: Notification) { saveGeometry() }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
+    func quitApp() {
+        saveGeometry()
+        NSApp.terminate(nil)
+    }
+
+    func hubFetch(_ args: [String: Any], completion: @escaping (Bool, Any) -> Void) {
+        guard let hub = device.hub else {
+            completion(false, "Mote has no hub configured.")
+            return
+        }
+        guard let method = (args["method"] as? String)?.uppercased(),
+              ["GET", "PUT", "POST", "DELETE"].contains(method),
+              let path = args["path"] as? String,
+              path.hasPrefix("/api/floatnote-device/") else {
+            completion(false, "Unsupported hub request.")
+            return
+        }
+        let origin = hub.origin.absoluteString.hasSuffix("/")
+            ? String(hub.origin.absoluteString.dropLast())
+            : hub.origin.absoluteString
+        guard var components = URLComponents(string: origin + path) else {
+            completion(false, "The hub address is invalid.")
+            return
+        }
+        if let query = args["query"] as? [String: Any], !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.key, value: String(describing: $0.value)) }
+        }
+        guard let url = components.url else {
+            completion(false, "The hub address is invalid.")
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(hub.key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body = args["body"], method != "GET", method != "DELETE" {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        let timeout = min(max((args["timeout"] as? NSNumber)?.doubleValue ?? 10, 1), 45)
+        request.timeoutInterval = timeout
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout + 5
+        let delegate = HubTrust(ca: hub.ca)
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        session.dataTask(with: request) { data, response, error in
+            defer { session.finishTasksAndInvalidate() }
+            if let error {
+                completion(false, error.localizedDescription)
+                return
+            }
+            guard let http = response as? HTTPURLResponse else {
+                completion(false, "The hub did not answer.")
+                return
+            }
+            var body: Any = [:]
+            if let data, !data.isEmpty {
+                body = (try? JSONSerialization.jsonObject(with: data)) ?? String(decoding: data, as: UTF8.self)
+            }
+            completion(true, ["status": http.statusCode, "body": body])
+        }.resume()
+    }
+
+    // MARK: JS -> native
+
+    func resolve(_ id: Int, ok: Bool, out: Any) {
+        let js = "window.__bridge && window.__bridge.resolve(\(id), \(ok ? "true" : "false"), \(jsonString(out)))"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func emit(_ name: String, _ data: Any) {
+        let js = "window.__bridge && window.__bridge.event(\(jsonString(name)), \(jsonString(data)))"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // MARK: Navigation
+
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        if url.isFileURL {
+            decisionHandler(url.path.hasSuffix("/web/index.html") ? .allow : .cancel)
+            return
+        }
+        if navigationAction.targetFrame == nil,
+           let scheme = url.scheme?.lowercased(),
+           ["http", "https", "mailto"].contains(scheme) {
+            NSWorkspace.shared.open(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        NSLog("mote: web view loaded")
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        NSLog("mote: web view failed: \(error)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        NSLog("mote: provisional load failed: \(error)")
+    }
+
+    func webView(_ webView: WKWebView,
+                 createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url,
+           let scheme = url.scheme?.lowercased(),
+           ["http", "https", "mailto"].contains(scheme) {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+}
+
+
+final class HubTrust: NSObject, URLSessionDelegate {
+    private let anchor: SecCertificate?
+
+    init(ca: URL?) {
+        if let ca, let text = try? String(contentsOf: ca, encoding: .utf8) {
+            let base64 = text
+                .components(separatedBy: "-----")
+                .filter { !$0.contains("CERTIFICATE") && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .joined()
+            anchor = Data(base64Encoded: base64, options: .ignoreUnknownCharacters)
+                .flatMap { SecCertificateCreateWithData(nil, $0 as CFData) }
+        } else {
+            anchor = nil
+        }
+    }
+
+    func urlSession(_ session: URLSession,
+                    didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        if let anchor {
+            SecTrustSetAnchorCertificates(trust, [anchor] as CFArray)
+            SecTrustSetAnchorCertificatesOnly(trust, true)
+            var error: CFError?
+            if SecTrustEvaluateWithError(trust, &error) {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+                return
+            }
+        }
+        completionHandler(.performDefaultHandling, nil)
+    }
+}
+
+// MARK: - Self test
+
+func runSelfTest() -> Int32 {
+    guard ProcessInfo.processInfo.environment["MOTE_DIR"] != nil || ProcessInfo.processInfo.environment["FLOATNOTE_DIR"] != nil else {
+        print("selftest: set MOTE_DIR to a disposable directory")
+        return 1
+    }
+    var failures = 0
+    func check(_ condition: Bool, _ label: String) {
+        if condition { print("ok   \(label)") }
+        else { print("FAIL \(label)"); failures += 1 }
+    }
+
+    let fm = FileManager.default
+
+    check(titleOf("# Hello\n\nworld") == "Hello", "title of heading")
+    check(titleOf("- [ ] a task") == "a task", "title of checklist")
+    check(subtitleOf("# Hello\n\nsecond line") == "second line", "subtitle")
+
+    do {
+        let id = try createNote()
+        check(validID(id), "create returns a valid id")
+        check(fm.fileExists(atPath: try notePath(id).path), "created file exists")
+
+        let written = try writeNote(id, "# Hello\n\nworld")
+        check((written["mtime"] as? Double ?? 0) > 0, "write returns mtime")
+        let read = try readNote(id)
+        check(read["md"] as? String == "# Hello\n\nworld", "roundtrip content")
+
+        let listed = listNotes()
+        check(listed.contains { $0["id"] as? String == id && $0["title"] as? String == "Hello" }, "list sees title")
+
+        try deleteNote(id)
+        check(!fm.fileExists(atPath: try notePath(id).path), "delete removes note")
+        check(listDeleted().contains { $0["id"] as? String == id }, "deleted list sees note")
+
+        let restored = try restoreNote(id)
+        check(fm.fileExists(atPath: try notePath(restored).path), "restore brings note back")
+        check(!listDeleted().contains { $0["id"] as? String == id }, "deleted list is empty")
+
+        let empty = try createNote()
+        try deleteNote(empty)
+        check(!fm.fileExists(atPath: try notePath(empty).path), "empty note is removed")
+        check(!listDeleted().contains { $0["id"] as? String == empty }, "empty note is not in deleted")
+    } catch {
+        print("FAIL threw: \(error)")
+        failures += 1
+    }
+
+    print(failures == 0 ? "PASS" : "FAILED (\(failures))")
+    return failures == 0 ? 0 : 1
+}
+
+// MARK: - main
+
+if CommandLine.arguments.contains("--selftest") {
+    exit(runSelfTest())
+}
+
+let application = NSApplication.shared
+let appDelegate = AppDelegate()
+application.delegate = appDelegate
+application.setActivationPolicy(.accessory)
+application.run()
