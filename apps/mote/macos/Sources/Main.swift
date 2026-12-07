@@ -548,9 +548,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         let id = (msg["id"] as? NSNumber)?.intValue
         let cmd = msg["cmd"] as? String ?? ""
         let args = msg["args"] as? [String: Any] ?? [:]
-        if cmd == "hubFetch", let id {
-            app?.hubFetch(args) { ok, out in
-                DispatchQueue.main.async { app?.resolve(id, ok: ok, out: out) }
+        if cmd == "hubFetch", let id, let app = self.app {
+            app.hubFetch(args) { ok, out in
+                DispatchQueue.main.async { app.resolve(id, ok: ok, out: out) }
             }
             return
         }
