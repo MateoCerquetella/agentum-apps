@@ -32,6 +32,12 @@ cat > "$PLIST" <<PLISTEOF
 </plist>
 PLISTEOF
 
+        for old in dev.floatnote.mac dev.agentum.floatnote; do
+            launchctl bootout "gui/$(id -u)/$old" 2>/dev/null || true
+            rm -f "$HOME/Library/LaunchAgents/$old.plist"
+        done
+        pkill -f "Floatnote.app/Contents/MacOS/Floatnote" 2>/dev/null || true
+        pkill -f "Agentum Floatnote.app/Contents/MacOS" 2>/dev/null || true
 launchctl bootout "gui/$(id -u)/dev.agentum.mote" 2>/dev/null || true
 pkill -f "Mote.app/Contents/MacOS/Mote" 2>/dev/null || true
 sleep 1
