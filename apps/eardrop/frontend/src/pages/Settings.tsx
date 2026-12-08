@@ -3,6 +3,7 @@ import { SettingsLayout } from "./settings/SettingsLayout";
 import { SECTIONS, type SectionId } from "./settings/sections";
 import { GeneralTab } from "./settings/tabs/General";
 import { IntegrationsSection } from "./settings/tabs/Integrations";
+import { SyncSection } from "./settings/tabs/Sync";
 import { RecordingSection } from "./settings/tabs/Recording";
 import { TranscriptionTab } from "./settings/tabs/Transcription";
 import { SummaryTab } from "./settings/tabs/Summary";
@@ -42,6 +43,7 @@ export function Settings() {
     general: (
       <>
         <GeneralTab />
+        <SyncSection s={settings.s} update={settings.update} />
         {/* The integrations (MCP, the webhook) live here rather than in their
             own section: the 5-section IA is deliberate, and each is a switch
             plus what it needs once on. */}
