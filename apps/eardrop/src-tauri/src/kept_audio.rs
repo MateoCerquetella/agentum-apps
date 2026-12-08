@@ -427,12 +427,6 @@ pub async fn take_wav(dir: &Path, name: &str) -> Result<Option<WavFile>> {
     }
 }
 
-/// A kept file's bytes as a WAV, for a receiver that only takes WAV (sync).
-pub fn wav_bytes(stored: &Path) -> Result<Vec<u8>> {
-    let copy = wav_file_blocking(stored)?;
-    Ok(std::fs::read(copy.path())?)
-}
-
 /// A file the player can open for a kept mix: the mix itself when it is a
 /// WAV, or a decoded copy in `cache`, made once and reused while the mix is
 /// unchanged. Only the newest few copies stay, so the cache never holds more

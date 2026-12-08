@@ -8,7 +8,7 @@ include them. Agentum shows them on its **Plugins** page, with the install comma
 | --- | --- | --- |
 | [Mote](apps/mote) | A floating Markdown note on a global shortcut, native on macOS and Linux | Notes through the hub's device API; offline first |
 | [Floatnote](apps/floatnote) | The previous Tauri Floatnote app (still available) | Notes through the hub's device API (Syncthing optional); preferences too |
-| [Eardrop](apps/eardrop) | Meeting notes that hear the call, know who said what, and stay on your computer | Each note goes to the hub's `/hooks/eardrop` once its summary is written |
+| [Eardrop](apps/eardrop) | Meeting notes that hear the call, know who said what, and stay on your computers | Through your own sync server: every computer and the hub get the notes, summaries, transcripts and audio (or by webhook) |
 
 ## Screenshots
 
@@ -44,9 +44,12 @@ microphone and screen and system audio access the first time.
 - **Floatnote:** sync `~/Documents/Notes` with the hub's notes folder through Syncthing. For synced
   preferences, add the hub's address and device key to `device.json`; see
   [Floatnote](apps/floatnote/README.md).
-- **Eardrop:** in Agentum, open **Plugins → Meetings** (or Settings → Integrations) and choose
-  **Connect Eardrop**. In Eardrop, open Settings → General → Integrations, turn on **Send notes to a
-  webhook** and **Send each note by itself**, paste the URL and the header, and Save.
+- **Eardrop:** run its sync server next to your hub ([apps/eardrop/server](apps/eardrop/server)).
+  In Eardrop on each computer, Settings → General → Sync: the server (Agentum shows it in **Plugins →
+  Meetings**), then sign up on the first computer and sign in on the others. Make a workspace and
+  move your notes into it. Every computer gets the notes, summaries, transcripts and audio, and the
+  hub's Meetings page shows them. Without a sync server, Eardrop can send each note to the hub by
+  webhook instead (Plugins → Meetings → Connect Eardrop).
 
 ## Layout
 

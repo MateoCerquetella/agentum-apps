@@ -1312,10 +1312,19 @@ pub(crate) async fn upload_note_audio(app: &tauri::AppHandle, note_id: &str) -> 
         return Ok(()); // Personal — never leaves the device
     }
 
+    // A note recorded in takes syncs its audio with each take
+    // (`upload_note_sessions`); this copy on the note is only for a note from
+    // before takes, which has no other way to carry its recording.
+    let app_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    if crate::sessions::read_manifest(&crate::sessions::recordings_dir(&app_dir, note_id))
+        .is_some_and(|m| !m.sessions.is_empty())
+    {
+        return Ok(());
+    }
+
     // Wait for write_playback_assets to produce the file (post-stop diarize can
     // take a while on long recordings). Bounded; give up quietly if never ready.
-    // The mix as kept, Opus or WAV; the server's audio field takes WAV, so an
-    // Opus mix goes up decoded (`kept_audio::wav_bytes`).
+    // The mix goes up as kept, Opus or WAV.
     let dir = playback_path(app, note_id)?.parent().map(|d| d.to_path_buf()).unwrap_or_default();
     let mut ready = None;
     for _ in 0..40 {
@@ -1328,10 +1337,7 @@ pub(crate) async fn upload_note_audio(app: &tauri::AppHandle, note_id: &str) -> 
     let Some(mix) = ready else {
         return Ok(());
     };
-    let bytes = tokio::task::spawn_blocking(move || crate::kept_audio::wav_bytes(&mix))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+    let part = audio_part(mix).await?;
 
     let (base, session) = ensure_session(&state).await?;
     // The note record syncs asynchronously post-stop; wait for it to exist.
@@ -1347,10 +1353,6 @@ pub(crate) async fn upload_note_audio(app: &tauri::AppHandle, note_id: &str) -> 
         return Ok(()); // note never synced — skip rather than error
     };
 
-    let part = reqwest::multipart::Part::bytes(bytes)
-        .file_name("playback.wav")
-        .mime_str("audio/wav")
-        .map_err(|e| e.to_string())?;
     let form = reqwest::multipart::Form::new().part("audio", part);
     let resp = http()
         .patch(format!("{base}/api/collections/notes/records/{pb_id}"))
@@ -1421,7 +1423,7 @@ pub(crate) async fn download_note_audio(app: &tauri::AppHandle, note_id: &str) -
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    std::fs::write(path.with_file_name(audio_name("playback", &filename)), &bytes).map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -1545,6 +1547,39 @@ fn retain_safe_sessions(records: Vec<RemoteSession>) -> Vec<RemoteSession> {
             ok
         })
         .collect()
+}
+
+/// A kept audio file as an upload part: its own name and type, so the server
+/// stores it in the form it's kept (Opus, FLAC or WAV).
+async fn audio_part(path: std::path::PathBuf) -> Result<reqwest::multipart::Part, String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("playback.wav").to_string();
+    let bytes = tokio::task::spawn_blocking(move || std::fs::read(&path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    reqwest::multipart::Part::bytes(bytes)
+        .file_name(name.clone())
+        .mime_str(audio_mime(&name))
+        .map_err(|e| e.to_string())
+}
+
+fn audio_mime(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
+        Some("opus") => "audio/ogg",
+        Some("flac") => "audio/flac",
+        _ => "audio/wav",
+    }
+}
+
+/// The local name for a downloaded stream, in the form the server holds it:
+/// `playback_x1y2z3.opus` → `playback.opus`. WAV when the name says nothing else.
+pub(crate) fn audio_name(stream: &str, remote_filename: &str) -> String {
+    let ext = match remote_filename.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
+        Some("opus") => "opus",
+        Some("flac") => "flac",
+        _ => "wav",
+    };
+    format!("{stream}.{ext}")
 }
 
 /// Which asset fields exist on disk for a session dir.
@@ -1674,17 +1709,20 @@ pub(crate) async fn upload_note_sessions(
         let mut any = false;
         for field in plan {
             let Some(path) = local_asset(dir, field) else { continue };
-            // The server's audio fields take WAV, so Opus goes up decoded.
-            let read = if field.is_audio() {
-                tokio::task::spawn_blocking(move || crate::kept_audio::wav_bytes(&path)).await.ok().and_then(Result::ok)
+            // Audio goes up as kept: the Opus mix and FLAC sources are a fraction
+            // of the WAV they decode to.
+            let part = if field.is_audio() {
+                match audio_part(path).await {
+                    Ok(part) => part,
+                    Err(_) => continue,
+                }
             } else {
-                std::fs::read(&path).ok()
+                let Ok(bytes) = std::fs::read(&path) else { continue };
+                reqwest::multipart::Part::bytes(bytes)
+                    .file_name(field.file_name())
+                    .mime_str(field.mime())
+                    .map_err(|e| e.to_string())?
             };
-            let Some(bytes) = read else { continue };
-            let part = reqwest::multipart::Part::bytes(bytes)
-                .file_name(field.file_name())
-                .mime_str(field.mime())
-                .map_err(|e| e.to_string())?;
             form = form.part(field.field(), part);
             any = true;
         }
@@ -1784,7 +1822,11 @@ pub(crate) async fn download_note_sessions(app: &tauri::AppHandle, note_id: &str
             if !filename.is_empty() && !safe_path_seg(&filename) {
                 continue;
             }
-            let dest = dir.join(field.file_name());
+            let dest = if field.is_audio() {
+                dir.join(audio_name(field.field(), &filename))
+            } else {
+                dir.join(field.file_name())
+            };
             // A timeline already on disk is re-fetched when the server's copy is
             // a different upload — the author rewrites it whenever they
             // re-diarize, unify or rename a speaker, and the old rule ("exists →
@@ -2327,5 +2369,16 @@ mod tests {
             !ids.iter().any(|id| id.contains("..")),
             "no traversal id may survive into the reconcile input"
         );
+    }
+
+    #[test]
+    fn synced_audio_keeps_its_form() {
+        assert_eq!(audio_name("playback", "playback_x1y2z3.opus"), "playback.opus");
+        assert_eq!(audio_name("mic", "mic_ab12.FLAC"), "mic.flac");
+        assert_eq!(audio_name("playback", "playback_q9.wav"), "playback.wav");
+        assert_eq!(audio_name("sys", "noext"), "sys.wav");
+        assert_eq!(audio_mime("playback.opus"), "audio/ogg");
+        assert_eq!(audio_mime("mic.flac"), "audio/flac");
+        assert_eq!(audio_mime("playback.wav"), "audio/wav");
     }
 }

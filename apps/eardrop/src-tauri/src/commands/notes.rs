@@ -262,8 +262,14 @@ fn check_note_date(created_at: i64, now_ms: i64) -> Result<(), String> {
 /// note recorded in Personal be shared to a team, or moved between workspaces.
 /// The sync layer tombstones it in the old workspace and recreates it in the new
 /// one (they're distinct remote records keyed on `(workspace, client_id)`).
+///
+/// Its takes go with it: each take's record is queued after the note's, so the
+/// app can then upload their audio and timelines (`cloud_upload_note_sessions`).
+/// Without this a note recorded before it joined a workspace arrives on the
+/// other computers without its audio or who said what.
 #[tauri::command]
 pub fn notes_set_workspace(
+    app: AppHandle,
     state: State<AppState>,
     id: String,
     workspace_id: String,
@@ -278,7 +284,22 @@ pub fn notes_set_workspace(
         note.workspace_id
     };
     state.sync.note_moved(&id, &from, &workspace_id);
+    if !workspace_id.is_empty() {
+        if let Ok(dir) = app.path().app_data_dir() {
+            for take in takes_to_sync(&crate::sessions::recordings_dir(&dir, &id)) {
+                state.sync.session_upserted(&id, &take);
+            }
+        }
+    }
     Ok(())
+}
+
+/// The ids of a note's recorded takes, from its manifest (none for a note from
+/// before takes, whose audio goes up as the note's own).
+fn takes_to_sync(recordings: &Path) -> Vec<String> {
+    crate::sessions::read_manifest(recordings)
+        .map(|m| m.sessions.into_iter().map(|s| s.id).filter(|id| id != crate::sessions::LEGACY_SESSION_ID).collect())
+        .unwrap_or_default()
 }
 
 /// Whether `me` may change the visibility of a note owned by `owner`.

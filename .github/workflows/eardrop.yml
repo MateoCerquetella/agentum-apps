@@ -1,7 +1,7 @@
 name: Eardrop
 
-# Builds Eardrop (a universal Mac DMG and a Linux AppImage) without its own cloud sync: notes go to
-# your Agentum hub instead. On main, publishes them as a release eardrop-<run number>.
+# Builds Eardrop (a universal Mac DMG and a Linux AppImage) with its sync, for your own sync server
+# (apps/eardrop/server). On main, publishes them as a release eardrop-<run number>.
 on:
   workflow_dispatch:
   push:
@@ -57,7 +57,7 @@ jobs:
       - name: Build the app (universal)
         env:
           APPLE_SIGNING_IDENTITY: '-'
-        run: frontend/node_modules/.bin/tauri build --ci --target universal-apple-darwin --bundles dmg -- --no-default-features --locked
+        run: frontend/node_modules/.bin/tauri build --ci --target universal-apple-darwin --bundles dmg -- --locked
       - name: Check the bundle holds both architectures
         run: |
           set -euo pipefail
@@ -108,21 +108,35 @@ jobs:
           workspaces: apps/eardrop/src-tauri -> target
       - name: Build the sidecars
         run: scripts/build-linux-sidecars.sh
-      - name: Test the webhook (what syncs notes to Agentum)
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib webhook
+      - name: Test the webhook and the sync
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- webhook cloud kept_audio sessions
+          cargo test --locked --manifest-path src-tauri/Cargo.toml -p cloud-sync
       - name: Build the app
-        run: frontend/node_modules/.bin/tauri build --ci --bundles appimage -- --no-default-features --locked
+        run: frontend/node_modules/.bin/tauri build --ci --bundles appimage -- --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: eardrop-linux-x86_64
           path: apps/eardrop/src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
 
+  sync-server:
+    # The app's sync tests against a real PocketBase with apps/eardrop/server's schema and hooks.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/eardrop/src-tauri -> target
+          key: sync-server
+      - run: server/test.sh
+
   publish:
     # Each change on main becomes its own release, eardrop-<run number> (created whole, so it also
     # works with immutable releases). install.sh takes the newest.
     if: ${{ github.event_name != 'pull_request' }}
-    needs: [macos, linux]
+    needs: [macos, linux, sync-server]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
