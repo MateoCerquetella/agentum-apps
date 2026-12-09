@@ -45,6 +45,13 @@ system's trust store: `sudo trust anchor ca.pem` on Arch, Keychain Access on a M
 
 ## Agentum
 
+With `AGENTUM_URL` (the hub's address) you sign in to sync with your Agentum username and password:
+the hub checks them, and the account is made on the first sign-in. Sign-ups are off.
+
+```bash
+sudo AGENTUM_URL=http://192.168.88.250:7000 EARDROP_SYNC_BIND=172.18.0.1:8091 ./install.sh
+```
+
 Agentum's hub reads your meetings from this server with a superuser:
 
 ```bash

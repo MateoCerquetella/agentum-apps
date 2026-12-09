@@ -10,7 +10,7 @@ import { Toggle } from "../components/Toggle";
 import { inputClass, type EditableKey } from "../types";
 
 // Sync between your computers through your own server (apps/eardrop/server):
-// the server, the account (the first computer signs up, the others sign in),
+// the server, the account (your Agentum username and password),
 // the workspace your notes sync in, and whether audio goes too. Everything in
 // the workspace syncs — notes, summaries, transcripts, each take's audio —
 // and Personal notes stay on this computer until you move them in.
@@ -27,9 +27,7 @@ export function SyncSection({
   const refreshNotes = useNotesStore((st) => st.refresh);
   const auth = useCloudSignIn();
   const [server, setServer] = useState(status.base_url);
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState(status.signed_out_email ?? "");
+  const [username, setUsername] = useState(status.signed_out_email ?? "");
   const [password, setPassword] = useState("");
   const [wsName, setWsName] = useState("My notes");
   const [busy, setBusy] = useState<string | null>(null);
@@ -63,11 +61,7 @@ export function SyncSection({
     });
 
   async function submit() {
-    const ok =
-      mode === "signup"
-        ? await auth.signUp(email.trim(), password, name.trim())
-        : await auth.signIn(email.trim(), password);
-    if (ok) setPassword("");
+    if (await auth.signIn(username.trim(), password)) setPassword("");
   }
 
   const createWorkspace = () =>
@@ -141,7 +135,7 @@ export function SyncSection({
       </Row>
 
       {status.configured && !status.logged_in && (
-        <Row label={mode === "signup" ? "Make the account" : "Sign in"}>
+        <Row label="Sign in">
           {auth.step === "code" ? (
             <TwoFactorCodeForm busy={auth.busy} error={auth.error} onSubmit={auth.verify} onBack={auth.back} />
           ) : (
@@ -152,39 +146,12 @@ export function SyncSection({
                 void submit();
               }}
             >
-              <p className="text-xs text-[var(--color-text-muted)]">
-                {mode === "signup"
-                  ? "The first computer makes the server's one account; your others sign in to it."
-                  : "With the account you made on your first computer."}
-              </p>
-              {mode === "signup" && (
-                <input aria-label="Name" className={inputClass} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
-              )}
-              <input aria-label="Email" type="email" autoComplete="username" className={inputClass} placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <input
-                aria-label="Password"
-                type="password"
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                className={inputClass}
-                placeholder={mode === "signup" ? "Password (8 characters or more)" : "Password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <div className="flex items-center gap-3">
-                <Btn type="submit" disabled={auth.busy || !email.trim() || !password || (mode === "signup" && !name.trim())}>
-                  {mode === "signup" ? "Make the account" : "Sign in"}
-                </Btn>
-                <button
-                  type="button"
-                  className="text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
-                  onClick={() => {
-                    setMode(mode === "signup" ? "signin" : "signup");
-                    auth.setError(null);
-                  }}
-                >
-                  {mode === "signup" ? "I already have one" : "First computer? Make the account"}
-                </button>
-              </div>
+              <p className="text-xs text-[var(--color-text-muted)]">Your Agentum username and password.</p>
+              <input aria-label="Username" autoComplete="username" autoCapitalize="none" spellCheck={false} className={inputClass} placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+              <input aria-label="Password" type="password" autoComplete="current-password" className={inputClass} placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              <Btn type="submit" disabled={auth.busy || !username.trim() || !password}>
+                Sign in
+              </Btn>
             </form>
           )}
           {errorLine}
@@ -193,7 +160,7 @@ export function SyncSection({
 
       {status.logged_in && (
         <>
-          <Row label="Account" description={status.user?.email ?? ""} control={
+          <Row label="Account" description={status.user?.name || status.user?.email || ""} control={
             <Btn disabled={!!busy} onClick={() => void step("signout", async () => { await cloudApi.logout(); await refresh(); await refreshNotes(); })}>
               Sign out
             </Btn>
