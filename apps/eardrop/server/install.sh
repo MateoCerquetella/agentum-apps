@@ -44,8 +44,11 @@ cp -r "$HERE/pb_migrations" "$HERE/pb_hooks" "$OPT/"
 cat > /etc/systemd/system/eardrop-sync.service <<EOF
 [Unit]
 Description=Eardrop sync server (PocketBase)
-After=network-online.target
+# A bind address on a Docker bridge (172.18.0.1 for NPM) exists only once Docker is up: start
+# after it, and keep retrying instead of giving up after a few tries at boot.
+After=network-online.target docker.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 User=eardrop-sync
@@ -53,7 +56,8 @@ Group=eardrop-sync
 StateDirectory=eardrop-sync
 StateDirectoryMode=0700
 ExecStart=$OPT/pocketbase serve --http $BIND --dir /var/lib/eardrop-sync --migrationsDir $OPT/pb_migrations --hooksDir $OPT/pb_hooks
-Restart=on-failure
+Restart=always
+RestartSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
