@@ -26,13 +26,16 @@ describe("the Sync section", () => {
     expect(configure).toHaveBeenCalledWith({ baseUrl: "https://hub.lan/eardrop" });
   });
 
-  it("asks a connected, signed-out computer to sign in, and offers the first one to make the account", async () => {
-    mockTauri({});
+  it("signs a connected, signed-out computer in with the Agentum username, no email", async () => {
+    const login = vi.fn((_args: unknown) => ({ step: "signed_in" }));
+    mockTauri({ cloud_login: (args) => login(args), cloud_status: () => status({ configured: true, base_url: "https://hub.lan/eardrop" }) });
     useCloudStore.setState({ status: status({ configured: true, base_url: "https://hub.lan/eardrop" }) });
     render(<SyncSection s={s} update={() => {}} />);
-    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /Make the account/ }));
-    expect(screen.getByRole("textbox", { name: "Name" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Make the account/ })).toBeNull();
+    await userEvent.type(screen.getByRole("textbox", { name: "Username" }), "admin");
+    await userEvent.type(screen.getByLabelText("Password"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(login).toHaveBeenCalledWith(expect.objectContaining({ email: "admin", password: "pw" }));
   });
 
   it("once signed in: makes a workspace when there is none, and switches audio off as the backend reads it", async () => {

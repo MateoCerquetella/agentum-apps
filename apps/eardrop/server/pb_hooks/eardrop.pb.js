@@ -14,13 +14,13 @@ onRecordCreateRequest((e) => {
 }, "users");
 
 // With AGENTUM_URL (the hub's address, e.g. http://192.168.88.250:7000), you sign in with your
-// Agentum username and password, and the hub checks them. The Eardrop account is made on the first
-// sign-in (email <username>@agentum.lan, which also works as the username) and takes the Agentum
-// password, so changing it in Agentum signs your computers out of sync too.
+// Agentum username and password, and the hub checks them. The Eardrop account (the username, no
+// email) is made on the first sign-in and takes the Agentum password, so changing it in Agentum
+// signs your computers out of sync too.
 onRecordAuthWithPasswordRequest((e) => {
   const hub = $os.getenv("AGENTUM_URL").replace(/\/+$/, "");
   if (!hub) return e.next();
-  const user = e.identity.trim().toLowerCase().replace(/@agentum\.lan$/, "");
+  const user = e.identity.trim().toLowerCase();
   const res = $http.send({
     url: hub + "/api/auth/login",
     method: "POST",
@@ -38,13 +38,11 @@ onRecordAuthWithPasswordRequest((e) => {
     } catch (_) {}
   }
 
-  const email = user + "@agentum.lan";
   let record;
   try {
-    record = e.app.findAuthRecordByEmail("users", email);
+    record = e.app.findFirstRecordByData("users", "name", user);
   } catch (_) {
     record = new Record(e.collection);
-    record.setEmail(email);
     record.setVerified(true);
     record.set("name", user);
   }
