@@ -1,17 +1,18 @@
 #!/bin/sh
 # Install or update one of Agentum's companion apps on this Mac or Linux machine, from its newest build:
 #
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s mote
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s floatnote
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s eardrop
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s mote
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s floatnote
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s eardrop
 #
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
 # Each change on main publishes a release per app (<app>-<build>); this takes the newest, checks every
 # file against its SHA256SUMS, installs it and starts it. Nothing needs sudo.
-# The repository is public; set GITHUB_TOKEN only if you hit GitHub's rate limit.
+# It doesn't use GitHub's API (60 calls an hour without a login): tags come from git's HTTP endpoint and
+# files from the plain release download links.
 set -eu
 
-REPO=${AGENTUM_APPS_REPO:-${AGENTUM_PLUGINS_REPO:-MateoCerquetella/Agentum-apps}}
+REPO=${AGENTUM_APPS_REPO:-${AGENTUM_PLUGINS_REPO:-MateoCerquetella/agentum-apps}}
 say() { printf '%s\n' "$*"; }
 die() { printf 'Agentum apps install: %s\n' "$*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || die "needs curl"
@@ -36,35 +37,28 @@ eardrop)
 *) die "which app? sh -s mote, sh -s floatnote, or sh -s eardrop" ;;
 esac
 
-gh_get() {
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-        curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" "$@"
-    else
-        curl -fsSL "$@"
-    fi
-}
-
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentum-apps.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-# The newest <app>-<build> release, and its files' download addresses (name<TAB>api url).
-gh_get -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases?per_page=50" >"$tmp/releases.json" ||
-    die "couldn't reach GitHub (private repository? set GITHUB_TOKEN)"
-tag=$(grep -o "\"tag_name\": *\"$app-[0-9][0-9]*\"" "$tmp/releases.json" | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
+get() { curl -fsSL "$@"; }
+
+# Every <app>-<build> tag, newest first; the first one with a published SHA256SUMS is the newest release.
+get "https://github.com/$REPO.git/info/refs?service=git-upload-pack" >"$tmp/refs" ||
+    die "couldn't reach GitHub"
+tag=
+for build in $(tr -d '\000' <"$tmp/refs" | grep -o "refs/tags/$app-[0-9][0-9]*" | sed "s|.*/$app-||" | sort -run); do
+    if get "https://github.com/$REPO/releases/download/$app-$build/SHA256SUMS" -o "$tmp/SHA256SUMS" 2>/dev/null; then
+        tag=$app-$build
+        break
+    fi
+done
 [ -n "$tag" ] || die "no $app release yet"
-gh_get -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/releases/tags/$tag" >"$tmp/release.json" ||
-    die "couldn't read release $tag"
-awk '/"url": ".*\/releases\/assets\/[0-9]+"/ { gsub(/.*"url": "|",?$/, ""); url = $0; next }
-     url != "" && /"name": "/ { gsub(/.*"name": "|",?$/, ""); print $0 "\t" url; url = "" }' "$tmp/release.json" >"$tmp/assets"
 say "$name: $tag"
 
 fetch() {
-    url=$(awk -F '\t' -v f="$1" '$1 == f { print $2 }' "$tmp/assets")
-    [ -n "$url" ] || die "$tag has no $1"
-    gh_get -L -H "Accept: application/octet-stream" -o "$tmp/$1" "$url" || die "couldn't download $1"
+    get -o "$tmp/$1" "https://github.com/$REPO/releases/download/$tag/$1" || die "couldn't download $1 from $tag"
 }
 verify() {
-    [ -f "$tmp/SHA256SUMS" ] || fetch SHA256SUMS
     line=$(grep "  $1\$" "$tmp/SHA256SUMS") || die "$1 isn't in SHA256SUMS"
     if command -v sha256sum >/dev/null 2>&1; then
         (cd "$tmp" && printf '%s\n' "$line" | sha256sum -c - >/dev/null) || die "$1 doesn't match its checksum"
