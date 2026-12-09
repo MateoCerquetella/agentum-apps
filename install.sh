@@ -1,9 +1,9 @@
 #!/bin/sh
 # Install or update one of Agentum's companion apps on this Mac or Linux machine, from its newest build:
 #
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s mote
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s floatnote
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s eardrop
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s mote
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s floatnote
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s eardrop
 #
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
 # Each change on main publishes a release per app (<app>-<build>); this takes the newest, checks every
@@ -12,7 +12,7 @@
 # files from the plain release download links.
 set -eu
 
-REPO=${AGENTUM_APPS_REPO:-${AGENTUM_PLUGINS_REPO:-MateoCerquetella/Agentum-apps}}
+REPO=${AGENTUM_APPS_REPO:-${AGENTUM_PLUGINS_REPO:-MateoCerquetella/agentum-apps}}
 say() { printf '%s\n' "$*"; }
 die() { printf 'Agentum apps install: %s\n' "$*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || die "needs curl"

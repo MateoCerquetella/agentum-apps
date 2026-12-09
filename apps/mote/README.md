@@ -20,7 +20,7 @@ the same folder.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/Agentum-apps/main/install.sh | sh -s mote
+curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s mote
 ```
 
 From this checkout:
