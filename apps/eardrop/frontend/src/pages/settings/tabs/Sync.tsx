@@ -155,12 +155,12 @@ export function SyncSection({
               <p className="text-xs text-[var(--color-text-muted)]">
                 {mode === "signup"
                   ? "The first computer makes the server's one account; your others sign in to it."
-                  : "With the account you made on your first computer."}
+                  : "With your Agentum username and password, or the account you made on your first computer."}
               </p>
               {mode === "signup" && (
                 <input aria-label="Name" className={inputClass} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
               )}
-              <input aria-label="Email" type="email" autoComplete="username" className={inputClass} placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <input aria-label={mode === "signup" ? "Email" : "Username or email"} type={mode === "signup" ? "email" : "text"} autoComplete="username" autoCapitalize="none" className={inputClass} placeholder={mode === "signup" ? "Email" : "Username or email"} value={email} onChange={(e) => setEmail(e.target.value)} />
               <input
                 aria-label="Password"
                 type="password"

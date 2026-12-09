@@ -4,6 +4,7 @@
 #
 #   sudo ./install.sh                      # listens on 127.0.0.1:8091
 #   sudo EARDROP_SYNC_BIND=172.18.0.1:8091 ./install.sh
+#   sudo AGENTUM_URL=http://192.168.88.250:7000 ./install.sh   # sign in with your Agentum account
 #
 # Data stays in /var/lib/eardrop-sync (back it up). Put it behind HTTPS (see README.md).
 # A superuser (for the admin UI, or for Agentum reading your meetings):
@@ -16,6 +17,7 @@ declare -A SHA256=(
   [arm64]=d22c66ceb67ca92b7d767f36d826e848a276bcfa3c197ead20bf87c42208984f
 )
 BIND=${EARDROP_SYNC_BIND:-127.0.0.1:8091}
+AGENTUM_URL=${AGENTUM_URL:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
 OPT=/opt/eardrop-sync
 
@@ -53,6 +55,7 @@ StartLimitIntervalSec=0
 [Service]
 User=eardrop-sync
 Group=eardrop-sync
+${AGENTUM_URL:+Environment=AGENTUM_URL=$AGENTUM_URL}
 StateDirectory=eardrop-sync
 StateDirectoryMode=0700
 ExecStart=$OPT/pocketbase serve --http $BIND --dir /var/lib/eardrop-sync --migrationsDir $OPT/pb_migrations --hooksDir $OPT/pb_hooks
