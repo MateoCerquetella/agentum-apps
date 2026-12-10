@@ -1,13 +1,23 @@
 #!/bin/sh
-# Mote: toggles the floating notes window (starts it if needed).
-# The no-args toggle is a hot path: when the service is up, a plain D-Bus
-# Activate (~10 ms) is much cheaper than importing Python + GTK + WebKit.
+# Mote: `mote` toggles the floating quick note; `mote --notes` shows the Notes
+# window. Either starts the app if needed.
+# Both are hot paths: when the service is up, a plain D-Bus call (~10 ms) is
+# much cheaper than importing Python + GTK + WebKit. If the call fails (not
+# running, or an older instance without the `notes` action), Python starts the
+# app or forwards the command line to the running one.
 SELF=$(readlink -f -- "$0")
 ROOT=$(dirname "$(dirname "$SELF")")
-if [ $# -eq 0 ] && gdbus call --session \
+call() {
+    gdbus call --session \
         --dest dev.agentum.mote \
         --object-path /dev/agentum/mote \
-        --method org.freedesktop.Application.Activate "{}" >/dev/null 2>&1; then
+        --method "$@" >/dev/null 2>&1
+}
+if [ $# -eq 0 ] && call org.freedesktop.Application.Activate "{}"; then
+    exit 0
+fi
+if [ $# -eq 1 ] && [ "$1" = --notes ] \
+        && call org.freedesktop.Application.ActivateAction "'notes'" "[]" "{}"; then
     exit 0
 fi
 cd "$ROOT" || exit 1

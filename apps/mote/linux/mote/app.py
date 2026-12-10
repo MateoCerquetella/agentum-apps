@@ -1,8 +1,10 @@
-"""Mote: a floating Markdown note from Agentum.
+"""Mote: Agentum's Notes app, with a floating quick note on a hotkey.
 
-One GtkApplication owns one undecorated window with a WebKit view running the
-shared editor from Agentum's Floatnote plugin. Running `mote` again toggles the
-window, so a compositor keybind on `mote` is all the hotkey wiring needed.
+One GtkApplication owns two windows, each with a WebKit view running the shared
+editor from Agentum's Floatnote plugin: the undecorated floating quick note
+(`web/index.html`, title "Mote") and the Notes window (`web/notes.html`, title
+"Notes"). Running `mote` toggles the quick note, so a compositor keybind on
+`mote` is all the hotkey wiring needed; `mote --notes` shows the Notes window.
 
 Notes are plain Markdown files in $MOTE_DIR (or the device's notes_dir),
 defaulting to ~/Documents/Notes. The web bundle syncs them through the hub when
@@ -35,6 +37,9 @@ from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2  # noqa: E402
 APP_ID = "dev.agentum.mote"
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web" / "index.html"
+NOTES_WEB = ROOT / "web" / "notes.html"
+FLOAT_TITLE = "Mote"
+NOTES_TITLE = "Notes"
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dev.agentum.floatnote"
 DEVICE_FILE = CONFIG_DIR / "device.json"
@@ -262,13 +267,15 @@ def _hyprctl(*args: str) -> str:
 
 
 def own_client() -> dict | None:
+    """The floating window's Hyprland client; the Notes window shares the pid."""
     try:
         clients = json.loads(_hyprctl("clients", "-j") or "[]")
     except ValueError:
         return None
     pid = os.getpid()
     for client in clients:
-        if client.get("pid") == pid and client.get("mapped", True):
+        if (client.get("pid") == pid and client.get("mapped", True)
+                and client.get("title", FLOAT_TITLE) == FLOAT_TITLE):
             return client
     return None
 
@@ -389,15 +396,72 @@ def _hub_fetch(args: dict) -> dict:
 
 # --- app ---------------------------------------------------------------------
 
+FLOAT, NOTES = "float", "notes"
+# Events about the floating window itself; every other event goes to both views.
+FLOAT_ONLY_EVENTS = frozenset({"shown", "hiding", "open"})
+# Commands that move or scale the floating window; the Notes window ignores them.
+FLOAT_ONLY_COMMANDS = frozenset({"drag", "zoom"})
+
+
+class Pane:
+    """One window and its web view. Each has its own bridge, so replies and
+    events go to the view that asked, and `ready` is tracked per view."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        self.window = None
+        self.view = None
+        self.ready = False
+        # Events held until the page says `ready`, in order (see queue_event).
+        self.queued: list[tuple[str, object]] = []
+
+    def __repr__(self) -> str:
+        return f"Pane({self.kind!r}, ready={self.ready})"
+
+
+def event_targets(name: str, panes, source=None) -> list:
+    """The views an event goes to: floating-only events to the floating view,
+    the rest to all; never back to `source` (the view that broadcast it)."""
+    return [
+        pane for pane in panes
+        if pane is not source and (pane.kind == FLOAT or name not in FLOAT_ONLY_EVENTS)
+    ]
+
+
+def queue_event(pane: Pane, name: str, data) -> None:
+    """Hold an event for a view that isn't ready. Window events keep only the
+    latest (one `shown`, the last `open`); others (`sync`, `changed`) all stay."""
+    if name in FLOAT_ONLY_EVENTS:
+        pane.queued = [item for item in pane.queued if item[0] != name]
+    pane.queued.append((name, data))
+
+
+def take_queued(pane: Pane) -> list:
+    """Drain the events held for a view that just became ready, in order."""
+    out, pane.queued = pane.queued, []
+    return out
+
+
 class Mote(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
-        self.window: Gtk.Window | None = None
-        self.view: WebKit2.WebView | None = None
-        self.ready = False
+        self.floating = Pane(FLOAT)
+        self.notes = Pane(NOTES)
+        self.panes = (self.floating, self.notes)
         self._press = None
-        self._show_when_ready = False
         self._place_tries = 0
+        # `mote --notes` from bin/mote's fast path: org.freedesktop.Application.ActivateAction.
+        action = Gio.SimpleAction.new("notes", None)
+        action.connect("activate", lambda *_: self.show_notes())
+        self.add_action(action)
+
+    @property
+    def window(self):
+        return self.floating.window
+
+    @property
+    def view(self):
+        return self.floating.view
 
     def do_command_line(self, cmdline) -> int:
         args = cmdline.get_arguments()[1:]
@@ -408,7 +472,9 @@ class Mote(Gtk.Application):
             if first:
                 self.hold()
             return 0
-        if "--hide" in args:
+        if "--notes" in args:
+            self.show_notes()
+        elif "--hide" in args:
             self.hide()
         elif "--show" in args or first:
             self.show()
@@ -424,10 +490,13 @@ class Mote(Gtk.Application):
             self.toggle()
 
     def _build(self) -> None:
+        if self.window is not None:
+            return
         self.hold()
-        win = Gtk.Window(title="Mote")
+        win = Gtk.Window(title=FLOAT_TITLE)
         self.add_window(win)
         win.set_wmclass("mote", "mote")
+        win.set_role("quick-note")
         win.set_decorated(False)
         win.set_default_size(440, 600)
         win.set_keep_above(True)
@@ -437,10 +506,36 @@ class Mote(Gtk.Application):
             win.set_visual(visual)
         win.set_app_paintable(True)
         win.connect("delete-event", lambda *_: (self.hide(), True)[1])
+        view = self._make_view(self.floating, WEB)
+        view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
+        view.connect("button-press-event", self._on_press)
+        win.add(view)
+        view.show()
+        self.floating.window, self.floating.view = win, view
 
+        # The Notes window runs the sync, so it exists (hidden) while the app runs.
+        # Same class as the quick note (GTK3 on Wayland takes the app id from the
+        # program name); the title tells them apart in compositor rules.
+        notes = Gtk.Window(title=NOTES_TITLE)
+        self.add_window(notes)
+        notes.set_wmclass("mote", "mote")
+        notes.set_role("notes")
+        notes.set_default_size(1000, 680)
+        notes.connect("delete-event", lambda *_: (self.hide_notes(), True)[1])
+        nview = self._make_view(self.notes, NOTES_WEB)
+        notes.add(nview)
+        nview.show()
+        self.notes.window, self.notes.view = notes, nview
+
+        if not GEOMETRY_FILE.exists():
+            geo = load_state().get("geometry")
+            if geo:
+                save_geometry_txt(int(geo["x"]), int(geo["y"]), int(geo["w"]), int(geo["h"]))
+
+    def _make_view(self, pane: Pane, page: Path):
         ucm = WebKit2.UserContentManager()
         ucm.register_script_message_handler("bridge")
-        ucm.connect("script-message-received::bridge", self._on_message)
+        ucm.connect("script-message-received::bridge", self._on_message, pane)
         view = WebKit2.WebView.new_with_user_content_manager(ucm)
         settings = view.get_settings()
         settings.set_allow_file_access_from_file_urls(True)
@@ -448,23 +543,15 @@ class Mote(Gtk.Application):
         settings.set_enable_developer_extras(DEBUG)
         settings.set_enable_write_console_messages_to_stdout(DEBUG)
         settings.set_enable_back_forward_navigation_gestures(False)
-        view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
         view.connect("decide-policy", self._on_policy)
         view.connect("context-menu", self._on_context_menu)
-        view.connect("button-press-event", self._on_press)
-        print("mote: loading", WEB, WEB.exists(), flush=True)
-        view.connect("load-changed", lambda v, event: print("mote: load", event, v.get_uri(), flush=True))
-        view.connect("load-failed", lambda v, event, uri, error: print("mote: load failed", event, uri, error, file=sys.stderr, flush=True))
-        view.connect("web-process-terminated", lambda v, reason: print("mote: web process terminated", reason, file=sys.stderr, flush=True))
-        view.load_uri(Gio.File.new_for_path(str(WEB)).get_uri())
-        win.add(view)
-        view.show()
-        self.window, self.view = win, view
-
-        if not GEOMETRY_FILE.exists():
-            geo = load_state().get("geometry")
-            if geo:
-                save_geometry_txt(int(geo["x"]), int(geo["y"]), int(geo["w"]), int(geo["h"]))
+        tag = f"mote[{pane.kind}]:"
+        print(tag, "loading", page, page.exists(), flush=True)
+        view.connect("load-changed", lambda v, event: print(tag, "load", event, v.get_uri(), flush=True))
+        view.connect("load-failed", lambda v, event, uri, error: print(tag, "load failed", event, uri, error, file=sys.stderr, flush=True))
+        view.connect("web-process-terminated", lambda v, reason: print(tag, "web process terminated", reason, file=sys.stderr, flush=True))
+        view.load_uri(Gio.File.new_for_path(str(page)).get_uri())
+        return view
 
     def show(self) -> None:
         if not self.window:
@@ -475,10 +562,23 @@ class Mote(Gtk.Application):
         if not was_visible:
             self._place_tries = 0
             GLib.timeout_add(30, self._place)
-        if self.ready:
-            self._emit("shown", {})
-        else:
-            self._show_when_ready = True
+        self._emit_when_ready(self.floating, "shown", {})
+
+    def show_notes(self) -> None:
+        if self.notes.window is None:
+            self._build()
+        self.notes.window.show()
+        self.notes.window.present_with_time(GLib.get_monotonic_time() // 1000)
+
+    def float_note(self, note_id) -> None:
+        """Show the quick note on `note_id` (the Notes window's "float")."""
+        self.show()
+        if note_id:
+            self._emit_when_ready(self.floating, "open", {"id": note_id})
+
+    def hide_notes(self) -> None:
+        if self.notes.window and self.notes.window.get_visible():
+            self.notes.window.hide()
 
     def _place(self) -> bool:
         client = own_client()
@@ -516,6 +616,8 @@ class Mote(Gtk.Application):
         if self.window and self.window.get_visible():
             self.save_geometry()
         self._emit("hiding", {})
+        # Hiding the Notes window fires its page's visibilitychange, which saves.
+        self.hide_notes()
         GLib.timeout_add(400, lambda: (self.quit(), False)[1])
         return False
 
@@ -528,7 +630,8 @@ class Mote(Gtk.Application):
     def _on_policy(self, view, decision, kind):
         if kind == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
             uri = decision.get_navigation_action().get_request().get_uri()
-            if uri.startswith("file://") and uri.split("#")[0].endswith("/web/index.html"):
+            page = uri.split("#")[0]
+            if uri.startswith("file://") and (page.endswith("/web/index.html") or page.endswith("/web/notes.html")):
                 return False
             decision.ignore()
             if re.match(r"^(https?|mailto):", uri):
@@ -560,29 +663,40 @@ class Mote(Gtk.Application):
         self._press = (event.button, int(event.x_root), int(event.y_root), event.time)
         return False
 
-    def _on_load(self, view, event):
-        print("mote: load", int(event), view.get_uri(), file=sys.stderr, flush=True)
+    def _emit(self, name: str, data, source: Pane | None = None) -> None:
+        """Send an event to the views it concerns (see event_targets), holding
+        it for any view that hasn't said `ready` yet."""
+        for pane in event_targets(name, self.panes, source):
+            self._emit_when_ready(pane, name, data)
 
-    def _on_load_failed(self, view, event, uri, error):
-        print("mote: load-failed", int(event), uri, error, file=sys.stderr, flush=True)
-        return False
+    def _emit_to(self, pane: Pane, name: str, data) -> None:
+        self._js(pane, f"window.__bridge && window.__bridge.event({json.dumps(name)}, {json.dumps(data)})")
 
-    def _emit(self, name: str, data) -> None:
-        self._js(f"window.__bridge && window.__bridge.event({json.dumps(name)}, {json.dumps(data)})")
-
-    def _js(self, code: str) -> None:
-        if self.view is None:
-            return
-        if hasattr(self.view, "evaluate_javascript"):
-            self.view.evaluate_javascript(code, -1, None, None, None, None, None)
+    def _emit_when_ready(self, pane: Pane, name: str, data) -> None:
+        if pane.ready:
+            self._emit_to(pane, name, data)
         else:
-            self.view.run_javascript(code, None, None, None)
+            queue_event(pane, name, data)
 
-    def _resolve(self, mid: int, ok: bool, out) -> bool:
-        self._js(f"window.__bridge.resolve({int(mid)}, {json.dumps(ok)}, {json.dumps(out)})")
+    def _flush_queued(self, pane: Pane) -> bool:
+        for name, data in take_queued(pane):
+            self._emit_to(pane, name, data)
         return False
 
-    def _on_message(self, ucm, result) -> None:
+    def _js(self, pane: Pane, code: str) -> None:
+        view = pane.view
+        if view is None:
+            return
+        if hasattr(view, "evaluate_javascript"):
+            view.evaluate_javascript(code, -1, None, None, None, None, None)
+        else:
+            view.run_javascript(code, None, None, None)
+
+    def _resolve(self, pane: Pane, mid: int, ok: bool, out) -> bool:
+        self._js(pane, f"window.__bridge.resolve({int(mid)}, {json.dumps(ok)}, {json.dumps(out)})")
+        return False
+
+    def _on_message(self, ucm, result, pane: Pane) -> None:
         try:
             value = result.get_js_value() if hasattr(result, "get_js_value") else result
             msg = json.loads(value.to_string())
@@ -591,31 +705,35 @@ class Mote(Gtk.Application):
             return
         mid, cmd, args = msg.get("id"), msg.get("cmd"), msg.get("args") or {}
         if DEBUG:
-            print("mote: js", cmd, flush=True)
+            print(f"mote[{pane.kind}]: js", cmd, flush=True)
         if cmd == "hubFetch":
             if mid is not None:
-                threading.Thread(target=self._fetch, args=(mid, args), daemon=True).start()
+                threading.Thread(target=self._fetch, args=(pane, mid, args), daemon=True).start()
             return
         try:
-            ok, out = True, self._dispatch(cmd, args)
+            ok, out = True, self._dispatch(cmd, args, pane)
         except Exception as error:  # noqa: BLE001
             ok, out = False, str(error)
         if mid is not None:
-            self._resolve(mid, ok, out)
+            self._resolve(pane, mid, ok, out)
 
-    def _fetch(self, mid: int, args: dict) -> None:
+    def _fetch(self, pane: Pane, mid: int, args: dict) -> None:
         try:
             ok, out = True, _hub_fetch(args)
         except Exception as error:  # noqa: BLE001
             ok, out = False, str(error)
-        GLib.idle_add(self._resolve, mid, ok, out)
+        GLib.idle_add(self._resolve, pane, mid, ok, out)
 
-    def _dispatch(self, cmd: str, args: dict):
+    def _dispatch(self, cmd: str, args: dict, pane: Pane):
+        if cmd in FLOAT_ONLY_COMMANDS and pane.kind != FLOAT:
+            return True
         if cmd == "ready":
-            self.ready = True
-            if self._show_when_ready:
-                self._show_when_ready = False
-                GLib.idle_add(lambda: (self._emit("shown", {}), False)[1])
+            # Per view: it can take events now. Only the floating view's queue
+            # can hold window events (`shown`, `open`).
+            pane.ready = True
+            if pane.queued:
+                # After this reply reaches the page.
+                GLib.idle_add(self._flush_queued, pane)
             state = load_state()
             return {
                 "state": state,
@@ -628,6 +746,18 @@ class Mote(Gtk.Application):
                 "darkColors": wrayth_palette(),
                 "sync": "js",
             }
+        if cmd == "broadcast":
+            name = args.get("name")
+            if not isinstance(name, str) or not name:
+                raise ValueError("broadcast needs a name")
+            self._emit(name, args.get("data"), source=pane)
+            return True
+        if cmd == "showNotes":
+            GLib.idle_add(lambda: (self.show_notes(), False)[1])
+            return True
+        if cmd == "float":
+            GLib.idle_add(lambda: (self.float_note(args.get("id")), False)[1])
+            return True
         if cmd == "list":
             return list_notes()
         if cmd == "read":
@@ -670,7 +800,8 @@ class Mote(Gtk.Application):
                 Gio.AppInfo.launch_default_for_uri(args["url"], None)
             return True
         if cmd == "hide":
-            GLib.idle_add(lambda: (self.hide(), False)[1])
+            hide = self.hide_notes if pane.kind == NOTES else self.hide
+            GLib.idle_add(lambda: (hide(), False)[1])
             return True
         if cmd == "drag":
             if self._press and self.window:
@@ -700,7 +831,7 @@ class Mote(Gtk.Application):
             set_login(False)
             return True
         if cmd == "log":
-            print("mote[js]:", args.get("msg"), file=sys.stderr)
+            print(f"mote[{pane.kind}][js]:", args.get("msg"), file=sys.stderr)
             return True
         raise ValueError(f"unknown command {cmd!r}")
 

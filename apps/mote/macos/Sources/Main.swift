@@ -1,6 +1,8 @@
-// Mote for macOS: a floating Markdown note from Agentum. It uses the same
-// window.webkit.messageHandlers.bridge protocol as the Linux host, so both
-// platforms run the editor from agentum/plugins/floatnote/web unchanged.
+// Mote for macOS: Agentum's Notes app for the Mac, plus a floating Markdown
+// note on Cmd+Shift+'. It uses the same window.webkit.messageHandlers.bridge
+// protocol as the Linux host, so both platforms run the editor from
+// agentum/plugins/floatnote/web unchanged: web/notes.html in the Notes window,
+// web/index.html in the floating panel.
 
 import Cocoa
 import WebKit
@@ -331,7 +333,7 @@ func enableAutostart() throws {
     let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
     let plist: [String: Any] = [
         "Label": "dev.agentum.mote",
-        "ProgramArguments": [executable, "--background"],
+        "ProgramArguments": [executable, "--hidden"],
         "RunAtLoad": true,
         "KeepAlive": false,
         "LimitLoadToSessionType": "Aqua",
@@ -431,8 +433,26 @@ func jsonString(_ value: Any) -> String {
 
 // MARK: - Bridge commands
 
+/// The two web views: the floating quick note and the Notes window.
+enum Surface: String, CaseIterable {
+    case float, notes
+
+    var page: String {
+        switch self {
+        case .float: return "index.html"
+        case .notes: return "notes.html"
+        }
+    }
+}
+
+/// Only the bundled pages may load in a web view.
+func allowedPage(_ url: URL) -> Bool {
+    url.isFileURL && Surface.allCases.contains { url.path.hasSuffix("/web/\($0.page)") }
+}
+
 enum CommandDispatch {
-    static func run(_ cmd: String, _ args: [String: Any], app: AppDelegate?) throws -> Any {
+    static func run(_ cmd: String, _ args: [String: Any], app: AppDelegate?,
+                    from surface: Surface = .float) throws -> Any {
         switch cmd {
         case "ready":
             let state = loadState()
@@ -475,7 +495,7 @@ enum CommandDispatch {
             guard let id = args["id"] as? String else { throw FloatnoteError("missing id") }
             return try restoreNote(id)
         case "zoom":
-            app?.setZoom((args["level"] as? NSNumber)?.doubleValue ?? 1)
+            if surface == .float { app?.setZoom((args["level"] as? NSNumber)?.doubleValue ?? 1) }
             return true
         case "copy":
             let pb = NSPasteboard.general
@@ -494,10 +514,20 @@ enum CommandDispatch {
             NSWorkspace.shared.open(url)
             return true
         case "hide":
-            app?.hideWindow()
+            if surface == .notes { app?.hideNotes() } else { app?.hideWindow() }
             return true
         case "drag":
-            app?.dragWindow()
+            if surface == .float { app?.dragWindow() }
+            return true
+        case "broadcast":
+            guard let name = args["name"] as? String, !name.isEmpty else { throw FloatnoteError("missing name") }
+            app?.broadcast(name, args["data"] ?? NSNull(), from: surface)
+            return true
+        case "showNotes":
+            app?.showNotes()
+            return true
+        case "float":
+            app?.showFloating(open: args["id"] ?? NSNull())
             return true
         case "quit":
             app?.quitApp()
@@ -533,8 +563,17 @@ enum CommandDispatch {
     }
 }
 
+/// One per web view. WKUserContentController retains it; it holds the app
+/// weakly, so there is no cycle. Replies go back to the web view it serves.
 final class Bridge: NSObject, WKScriptMessageHandler {
     weak var app: AppDelegate?
+    let surface: Surface
+
+    init(app: AppDelegate, surface: Surface) {
+        self.app = app
+        self.surface = surface
+        super.init()
+    }
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
@@ -548,22 +587,23 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         let id = (msg["id"] as? NSNumber)?.intValue
         let cmd = msg["cmd"] as? String ?? ""
         let args = msg["args"] as? [String: Any] ?? [:]
+        let surface = self.surface
         if cmd == "hubFetch", let id, let app = self.app {
             app.hubFetch(args) { ok, out in
-                DispatchQueue.main.async { app.resolve(id, ok: ok, out: out) }
+                DispatchQueue.main.async { app.resolve(id, ok: ok, out: out, to: surface) }
             }
             return
         }
         var ok = true
         var out: Any = NSNull()
         do {
-            out = try CommandDispatch.run(cmd, args, app: app)
+            out = try CommandDispatch.run(cmd, args, app: app, from: surface)
         } catch {
             ok = false
             out = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
         }
-        if let id { app?.resolve(id, ok: ok, out: out) }
-        if cmd == "ready" { app?.becameReady() }
+        if let id { app?.resolve(id, ok: ok, out: out, to: surface) }
+        if cmd == "ready" { app?.becameReady(surface) }
     }
 }
 
@@ -589,11 +629,17 @@ final class AppearanceView: NSView {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
     var panel: NotePanel!
     var webView: WKWebView!
+    var notesWindow: NSWindow?
+    var notesWebView: WKWebView?
     var statusItem: NSStatusItem!
     var hotKeyRef: EventHotKeyRef?
     var ready = false
+    var notesReady = false
+    var pendingFloat: [(String, Any)] = []
+    var pendingNotes: [(String, Any)] = []
     var showWhenReady = false
-    var startedHidden = CommandLine.arguments.contains("--background")
+    // The login item passes --hidden (--background from older installs).
+    var startedHidden = CommandLine.arguments.contains("--hidden") || CommandLine.arguments.contains("--background")
     var geometryTimer: Timer?
     var appearancePref: AppearancePreference = .system
     var containerView: NSView!
@@ -612,13 +658,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             appearancePref = pref
         }
 
+        buildMainMenu()
         buildWindow()
+        // The Notes page runs the hub sync, so it loads at launch even when its
+        // window stays hidden.
+        buildNotesWindow()
         buildStatusItem()
         registerHotKey()
         NSLog("mote: launch hidden=\(startedHidden) appearance=\(appearancePref.rawValue) frame=\(panel.frame) visible=\(panel.isVisible)")
-        // Do not flash an empty web view: becameReady() shows the window once the
-        // page has painted. A hotkey press before that shows it early.
-        if !startedHidden { showWhenReady = true }
+        // The floating panel starts hidden; the hotkey shows it. A normal launch
+        // opens the Notes window, the login item (--hidden) does not.
+        if !startedHidden { showNotes() }
+    }
+
+    // MARK: Main menu
+
+    func buildMainMenu() {
+        let bar = NSMenu()
+        func addMenu(_ title: String) -> NSMenu {
+            let menu = NSMenu(title: title)
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            bar.addItem(item)
+            return menu
+        }
+
+        let appMenu = addMenu("Mote")
+        appMenu.addItem(NSMenuItem(title: "About Mote",
+                                   action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                                   keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Hide Mote", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Quit Mote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+
+        let fileMenu = addMenu("File")
+        let newNote = NSMenuItem(title: "New Note", action: #selector(newNoteFromMenu(_:)), keyEquivalent: "n")
+        newNote.target = self
+        fileMenu.addItem(newNote)
+        let close = NSMenuItem(title: "Close Window", action: #selector(closeWindowFromMenu(_:)), keyEquivalent: "w")
+        close.target = self
+        fileMenu.addItem(close)
+
+        // Standard responder actions, so WKWebView gets the text editing keys.
+        let editMenu = addMenu("Edit")
+        editMenu.addItem(NSMenuItem(title: "Undo", action: NSSelectorFromString("undo:"), keyEquivalent: "z"))
+        let redo = NSMenuItem(title: "Redo", action: NSSelectorFromString("redo:"), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redo)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "Cut", action: NSSelectorFromString("cut:"), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: NSSelectorFromString("copy:"), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: NSSelectorFromString("paste:"), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: NSSelectorFromString("selectAll:"), keyEquivalent: "a"))
+
+        let windowMenu = addMenu("Window")
+        windowMenu.addItem(NSMenuItem(title: "Minimize",
+                                      action: #selector(NSWindow.performMiniaturize(_:)),
+                                      keyEquivalent: "m"))
+        windowMenu.addItem(.separator())
+        let notes = NSMenuItem(title: "Notes", action: #selector(showNotesFromMenu), keyEquivalent: "0")
+        notes.target = self
+        windowMenu.addItem(notes)
+
+        NSApp.mainMenu = bar
+    }
+
+    @objc func newNoteFromMenu(_ sender: Any?) {
+        showNotes()
+        emitWhenReady("new", [String: Any](), to: .notes)
+    }
+
+    @objc func closeWindowFromMenu(_ sender: Any?) {
+        guard let window = NSApp.keyWindow else { return }
+        if window === panel { hideWindow() } else { window.performClose(sender) }
+    }
+
+    @objc func showNotesFromMenu() { showNotes() }
+
+    // MARK: Notes window
+
+    func buildNotesWindow() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered,
+                              defer: false)
+        window.title = "Notes"
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.contentMinSize = NSSize(width: 640, height: 420)
+        window.backgroundColor = cardColor
+        window.center()
+        _ = window.setFrameAutosaveName("MoteNotes")
+
+        let config = WKWebViewConfiguration()
+        let userContent = WKUserContentController()
+        userContent.add(Bridge(app: self, surface: .notes), name: "bridge")
+        config.userContentController = userContent
+
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 680), configuration: config)
+        view.autoresizingMask = [.width, .height]
+        view.navigationDelegate = self
+        view.allowsBackForwardNavigationGestures = false
+        view.underPageBackgroundColor = cardColor
+        // Show the window colour, not white, until the page paints.
+        view.setValue(false, forKey: "drawsBackground")
+        window.contentView = view
+
+        notesWindow = window
+        notesWebView = view
+        loadPage(.notes, into: view)
+    }
+
+    func showNotes() {
+        if notesWindow == nil { buildNotesWindow() }
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        notesWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func hideNotes() {
+        notesWindow?.orderOut(nil)
+    }
+
+    func loadPage(_ surface: Surface, into view: WKWebView) {
+        guard let resourceURL = Bundle.main.resourceURL else {
+            NSLog("mote: no resource URL")
+            return
+        }
+        let page = resourceURL.appendingPathComponent("web/\(surface.page)")
+        NSLog("mote: loading \(page.path)")
+        view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
 
     func buildWindow() {
@@ -675,9 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         let config = WKWebViewConfiguration()
         let userContent = WKUserContentController()
-        let bridge = Bridge()
-        bridge.app = self
-        userContent.add(bridge, name: "bridge")
+        userContent.add(Bridge(app: self, surface: .float), name: "bridge")
         config.userContentController = userContent
 
         webView = WKWebView(frame: container.bounds, configuration: config)
@@ -688,13 +856,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         webView.setValue(true, forKey: "drawsBackground")
         container.addSubview(webView)
 
-        guard let resourceURL = Bundle.main.resourceURL else {
-            NSLog("mote: no resource URL")
-            return
-        }
-        let index = resourceURL.appendingPathComponent("web/index.html")
-        NSLog("mote: loading \(index.path)")
-        webView.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
+        loadPage(.float, into: webView)
         applyAppearance()
     }
 
@@ -735,10 +897,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             panel.backgroundColor = opaque ? cardColor : .clear
         }
         webView?.underPageBackgroundColor = cardColor
+        notesWindow?.backgroundColor = cardColor
+        notesWebView?.underPageBackgroundColor = cardColor
         updateAppearanceMenu()
 
-        if ready {
-            emit("preferences", ["appearance": appearancePref.rawValue, "state": loadState()])
+        let preferences: [String: Any] = ["appearance": appearancePref.rawValue, "state": loadState()]
+        for surface in Surface.allCases where isReady(surface) {
+            emit("preferences", preferences, to: surface)
         }
     }
 
@@ -810,7 +975,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             button.image = image
         }
         let menu = NSMenu()
-        let show = NSMenuItem(title: "Show Mote", action: #selector(showFromMenu), keyEquivalent: "")
+        let notes = NSMenuItem(title: "Open Notes", action: #selector(showNotesFromMenu), keyEquivalent: "")
+        notes.target = self
+        menu.addItem(notes)
+        let show = NSMenuItem(title: "Show Floating Note", action: #selector(showFromMenu), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
         let folder = NSMenuItem(title: "Open Notes Folder", action: #selector(openFolderFromMenu), keyEquivalent: "")
@@ -852,6 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func showWindow() {
         if !ready { showWhenReady = true }
+        if NSApp.isHidden { NSApp.unhide(nil) }
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
@@ -865,9 +1034,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         saveGeometry()
         emit("hiding", [:])
         panel.orderOut(nil)
+        // A regular app keeps focus with no window on screen; hand it back to the
+        // app the quick note was called over, as the menu-bar app did.
+        if notesWindow?.isVisible != true { NSApp.hide(nil) }
     }
 
-    func becameReady() {
+    /// The `float` command: show the panel as the hotkey does, then open a note.
+    func showFloating(open id: Any) {
+        showWindow()
+        let payload: [String: Any] = ["id": id]
+        emitWhenReady("open", payload, to: .float)
+    }
+
+    func becameReady(_ surface: Surface) {
+        if surface == .notes {
+            notesReady = true
+            NSLog("mote: notes ready")
+            let pending = pendingNotes
+            pendingNotes = []
+            for (name, data) in pending { emit(name, data, to: .notes) }
+            return
+        }
         ready = true
         NSLog("mote: becameReady visible=\(panel.isVisible) activeSpace=\(panel.isOnActiveSpace)")
         if ProcessInfo.processInfo.environment["FLOATNOTE_DEBUG_THEME"] == "1" {
@@ -889,13 +1076,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 }
             }
         }
-        if showWhenReady || !startedHidden {
+        if showWhenReady {
             showWhenReady = false
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
             panel.orderFrontRegardless()
             emit("shown", [:])
         }
+        let pending = pendingFloat
+        pendingFloat = []
+        for (name, data) in pending { emit(name, data, to: .float) }
     }
 
     func dragWindow() {
@@ -937,8 +1127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showWindow()
-        return true
+        showNotes()
+        return false
     }
 
     func quitApp() {
@@ -1007,14 +1197,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     // MARK: JS -> native
 
-    func resolve(_ id: Int, ok: Bool, out: Any) {
-        let js = "window.__bridge && window.__bridge.resolve(\(id), \(ok ? "true" : "false"), \(jsonString(out)))"
-        webView?.evaluateJavaScript(js, completionHandler: nil)
+    func target(_ surface: Surface) -> WKWebView? {
+        switch surface {
+        case .float: return webView
+        case .notes: return notesWebView
+        }
     }
 
-    func emit(_ name: String, _ data: Any) {
+    func isReady(_ surface: Surface) -> Bool {
+        switch surface {
+        case .float: return ready
+        case .notes: return notesReady
+        }
+    }
+
+    func resolve(_ id: Int, ok: Bool, out: Any, to surface: Surface) {
+        let js = "window.__bridge && window.__bridge.resolve(\(id), \(ok ? "true" : "false"), \(jsonString(out)))"
+        target(surface)?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func emit(_ name: String, _ data: Any, to surface: Surface = .float) {
         let js = "window.__bridge && window.__bridge.event(\(jsonString(name)), \(jsonString(data)))"
-        webView?.evaluateJavaScript(js, completionHandler: nil)
+        target(surface)?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    /// Emits now if that page is ready, otherwise once it calls `ready`.
+    func emitWhenReady(_ name: String, _ data: Any, to surface: Surface) {
+        if isReady(surface) {
+            emit(name, data, to: surface)
+        } else if surface == .notes {
+            pendingNotes.append((name, data))
+        } else {
+            pendingFloat.append((name, data))
+        }
+    }
+
+    /// The `broadcast` command: tell every other loaded page.
+    func broadcast(_ name: String, _ data: Any, from surface: Surface) {
+        for other in Surface.allCases where other != surface && isReady(other) {
+            emit(name, data, to: other)
+        }
     }
 
     // MARK: Navigation
@@ -1024,7 +1246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if url.isFileURL {
-            decisionHandler(url.path.hasSuffix("/web/index.html") ? .allow : .cancel)
+            decisionHandler(allowedPage(url) ? .allow : .cancel)
             return
         }
         if navigationAction.targetFrame == nil,
@@ -1117,6 +1339,11 @@ func runSelfTest() -> Int32 {
     check(titleOf("- [ ] a task") == "a task", "title of checklist")
     check(subtitleOf("# Hello\n\nsecond line") == "second line", "subtitle")
 
+    let web = URL(fileURLWithPath: "/Applications/Mote.app/Contents/Resources/web", isDirectory: true)
+    check(allowedPage(web.appendingPathComponent("index.html")), "floating page may load")
+    check(allowedPage(web.appendingPathComponent("notes.html")), "notes page may load")
+    check(!allowedPage(web.appendingPathComponent("other.html")), "other pages may not load")
+
     do {
         let id = try createNote()
         check(validID(id), "create returns a valid id")
@@ -1142,6 +1369,12 @@ func runSelfTest() -> Int32 {
         try deleteNote(empty)
         check(!fm.fileExists(atPath: try notePath(empty).path), "empty note is removed")
         check(!listDeleted().contains { $0["id"] as? String == empty }, "empty note is not in deleted")
+
+        check(try CommandDispatch.run("broadcast", ["name": "changed", "data": ["id": id]],
+                                      app: nil, from: .notes) as? Bool == true, "broadcast answers true")
+        check((try? CommandDispatch.run("broadcast", [:], app: nil)) == nil, "broadcast needs a name")
+        check(try CommandDispatch.run("float", ["id": id], app: nil, from: .notes) as? Bool == true, "float answers true")
+        check(try CommandDispatch.run("showNotes", [:], app: nil) as? Bool == true, "showNotes answers true")
     } catch {
         print("FAIL threw: \(error)")
         failures += 1
@@ -1160,5 +1393,5 @@ if CommandLine.arguments.contains("--selftest") {
 let application = NSApplication.shared
 let appDelegate = AppDelegate()
 application.delegate = appDelegate
-application.setActivationPolicy(.accessory)
+application.setActivationPolicy(.regular)
 application.run()
