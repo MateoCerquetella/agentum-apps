@@ -1,9 +1,16 @@
 [Desktop Entry]
 Type=Application
-Name=Mote
-Comment=Floating notes from Agentum
-Exec=mote
+Name=Mote Notes
+GenericName=Notes
+Comment=Markdown notes from Agentum, with a floating quick note
+Exec=mote --notes
 Icon=accessories-text-editor
 Terminal=false
 Categories=Utility;TextEditor;
+Keywords=markdown;memo;quick note;
 StartupWMClass=mote
+Actions=quick-note;
+
+[Desktop Action quick-note]
+Name=Quick Note
+Exec=mote

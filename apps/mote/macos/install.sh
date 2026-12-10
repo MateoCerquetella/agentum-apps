@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Build, install into ~/Applications, and register the login item.
+# Build, install into ~/Applications, and register the login item (--hidden:
+# the Dock icon and the hotkey, no Notes window).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +23,7 @@ cat > "$PLIST" <<PLISTEOF
     <key>ProgramArguments</key>
     <array>
         <string>$DEST/Contents/MacOS/Mote</string>
-        <string>--background</string>
+        <string>--hidden</string>
     </array>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><false/>
@@ -43,5 +44,5 @@ pkill -f "Mote.app/Contents/MacOS/Mote" 2>/dev/null || true
 sleep 1
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
-echo "installed $DEST"
-echo "hotkey: Cmd+Shift+'"
+echo "installed $DEST (starts at login without a window; open Mote for Notes)"
+echo "floating note: Cmd+Shift+'"

@@ -1,5 +1,5 @@
 [Unit]
-Description=Mote floating notes (starts hidden; `mote` toggles it)
+Description=Mote notes (starts hidden; `mote` toggles the quick note, `mote --notes` opens Notes)
 PartOf=graphical-session.target
 After=graphical-session.target
 
