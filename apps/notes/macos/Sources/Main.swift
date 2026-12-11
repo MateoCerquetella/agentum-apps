@@ -1,5 +1,5 @@
-// Mote for macOS: Agentum's Notes app for the Mac, plus a floating Markdown
-// note on Cmd+Shift+'. It uses the same window.webkit.messageHandlers.bridge
+// Agentum Notes for macOS: Agentum's Notes app for the Mac, plus a floating
+// Markdown Quick Note on Cmd+Shift+'. It uses the same window.webkit.messageHandlers.bridge
 // protocol as the Linux host, so both platforms run the editor from
 // agentum/plugins/floatnote/web unchanged: web/notes.html in the Notes window,
 // web/index.html in the floating panel.
@@ -13,12 +13,16 @@ import Security
 // MARK: - Paths
 
 let home = FileManager.default.homeDirectoryForCurrentUser
+// device.json is shared with Agentum's Floatnote, so it stays in its folder.
 let configDir = home.appendingPathComponent("Library/Application Support/dev.agentum.floatnote", isDirectory: true)
 let deviceFile = configDir.appendingPathComponent("device.json")
-let syncFile = configDir.appendingPathComponent("sync-mote.json")
+let appDir = home.appendingPathComponent("Library/Application Support/dev.agentum.notes", isDirectory: true)
+let syncFile = appDir.appendingPathComponent("sync.json")
 let legacyConfigDir = home.appendingPathComponent("Library/Application Support/floatnote", isDirectory: true)
 let legacyStateFile = home.appendingPathComponent(".local/state/floatnote/state.json")
-let loginItem = home.appendingPathComponent("Library/LaunchAgents/dev.agentum.mote.plist")
+let loginLabel = "dev.agentum.notes"
+let loginItem = home.appendingPathComponent("Library/LaunchAgents/\(loginLabel).plist")
+let notesFrameName = "AgentumNotes"
 
 struct HubConfig {
     let origin: URL
@@ -62,7 +66,7 @@ func loadDevice() -> DeviceConfig {
 let device = loadDevice()
 
 let notesDir: URL = {
-    for key in ["MOTE_DIR", "FLOATNOTE_DIR"] {
+    for key in ["AGENTUM_NOTES_DIR", "MOTE_DIR", "FLOATNOTE_DIR"] {
         if let path = ProcessInfo.processInfo.environment[key], !path.isEmpty {
             return URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
         }
@@ -71,7 +75,7 @@ let notesDir: URL = {
     return home.appendingPathComponent("Documents/Notes", isDirectory: true)
 }()
 
-let stateFile = configDir.appendingPathComponent("state.json")
+let stateFile = appDir.appendingPathComponent("state.json")
 
 struct FloatnoteError: LocalizedError {
     let message: String
@@ -283,6 +287,29 @@ func restoreNote(_ deletedID: String) throws -> String {
 
 // MARK: - State
 
+/// Before the rename to Agentum Notes the app was Mote (bundle id dev.agentum.mote): copy its
+/// state, sync journal and Notes window frame over, once, only where the new one is missing.
+func migrateFromMote() {
+    let fm = FileManager.default
+    let moves: [(URL, URL)] = [
+        (configDir.appendingPathComponent("state.json"), stateFile),
+        (configDir.appendingPathComponent("sync-mote.json"), syncFile),
+    ]
+    for (old, new) in moves where !fm.fileExists(atPath: new.path) && fm.fileExists(atPath: old.path) {
+        do {
+            try fm.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: old, to: new)
+        } catch {
+            NSLog("agentum-notes: could not copy \(old.path): \(error)")
+        }
+    }
+    let frameKey = "NSWindow Frame \(notesFrameName)"
+    if UserDefaults.standard.string(forKey: frameKey) == nil,
+       let frame = UserDefaults(suiteName: "dev.agentum.mote")?.string(forKey: "NSWindow Frame MoteNotes") {
+        UserDefaults.standard.set(frame, forKey: frameKey)
+    }
+}
+
 func loadState() -> [String: Any] {
     for file in [stateFile, legacyConfigDir.appendingPathComponent("state.json"), legacyStateFile] {
         if let data = try? Data(contentsOf: file),
@@ -301,7 +328,7 @@ func saveState(_ state: [String: Any]) {
         let data = try JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: stateFile, options: .atomic)
     } catch {
-        NSLog("mote: could not save state: \(error)")
+        NSLog("agentum-notes: could not save state: \(error)")
     }
 }
 
@@ -332,7 +359,7 @@ func runLaunchctl(_ arguments: [String]) {
 func enableAutostart() throws {
     let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
     let plist: [String: Any] = [
-        "Label": "dev.agentum.mote",
+        "Label": loginLabel,
         "ProgramArguments": [executable, "--hidden"],
         "RunAtLoad": true,
         "KeepAlive": false,
@@ -343,13 +370,13 @@ func enableAutostart() throws {
     try FileManager.default.createDirectory(at: loginItem.deletingLastPathComponent(), withIntermediateDirectories: true)
     try data.write(to: loginItem, options: .atomic)
     let uid = getuid()
-    runLaunchctl(["bootout", "gui/\(uid)/dev.agentum.mote"])
+    runLaunchctl(["bootout", "gui/\(uid)/\(loginLabel)"])
     runLaunchctl(["bootstrap", "gui/\(uid)", loginItem.path])
 }
 
 func disableAutostart() {
     let uid = getuid()
-    runLaunchctl(["bootout", "gui/\(uid)/dev.agentum.mote"])
+    runLaunchctl(["bootout", "gui/\(uid)/\(loginLabel)"])
     try? FileManager.default.removeItem(at: loginItem)
 }
 
@@ -555,7 +582,7 @@ enum CommandDispatch {
         case "hash":
             return sha256(args["md"] as? String ?? "")
         case "log":
-            if let msg = args["msg"] { NSLog("mote[js]: \(msg)") }
+            if let msg = args["msg"] { NSLog("agentum-notes[js]: \(msg)") }
             return true
         default:
             throw FloatnoteError("unknown command \(cmd)")
@@ -581,7 +608,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
               let data = text.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data),
               let msg = obj as? [String: Any] else {
-            NSLog("mote: bad bridge message")
+            NSLog("agentum-notes: bad bridge message")
             return
         }
         let id = (msg["id"] as? NSNumber)?.intValue
@@ -650,7 +677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var appearanceValue: String { appearancePref.rawValue }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let raw = ProcessInfo.processInfo.environment["MOTE_APPEARANCE"] ?? ProcessInfo.processInfo.environment["FLOATNOTE_APPEARANCE"],
+        if let raw = ProcessInfo.processInfo.environment["AGENTUM_NOTES_APPEARANCE"] ?? ProcessInfo.processInfo.environment["FLOATNOTE_APPEARANCE"],
            let pref = AppearancePreference(rawValue: raw) {
             appearancePref = pref
         } else if let raw = loadState()["appearance"] as? String,
@@ -665,7 +692,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         buildNotesWindow()
         buildStatusItem()
         registerHotKey()
-        NSLog("mote: launch hidden=\(startedHidden) appearance=\(appearancePref.rawValue) frame=\(panel.frame) visible=\(panel.isVisible)")
+        NSLog("agentum-notes: launch hidden=\(startedHidden) appearance=\(appearancePref.rawValue) frame=\(panel.frame) visible=\(panel.isVisible)")
         // The floating panel starts hidden; the hotkey shows it. A normal launch
         // opens the Notes window, the login item (--hidden) does not.
         if !startedHidden { showNotes() }
@@ -683,14 +710,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return menu
         }
 
-        let appMenu = addMenu("Mote")
-        appMenu.addItem(NSMenuItem(title: "About Mote",
+        let appMenu = addMenu("Agentum Notes")
+        appMenu.addItem(NSMenuItem(title: "About Agentum Notes",
                                    action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                                    keyEquivalent: ""))
         appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(title: "Hide Mote", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
+        appMenu.addItem(NSMenuItem(title: "Hide Agentum Notes", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"))
         appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(title: "Quit Mote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: "Quit Agentum Notes", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         let fileMenu = addMenu("File")
         let newNote = NSMenuItem(title: "New Note", action: #selector(newNoteFromMenu(_:)), keyEquivalent: "n")
@@ -749,7 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         window.contentMinSize = NSSize(width: 640, height: 420)
         window.backgroundColor = cardColor
         window.center()
-        _ = window.setFrameAutosaveName("MoteNotes")
+        _ = window.setFrameAutosaveName(notesFrameName)
 
         let config = WKWebViewConfiguration()
         let userContent = WKUserContentController()
@@ -783,11 +810,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func loadPage(_ surface: Surface, into view: WKWebView) {
         guard let resourceURL = Bundle.main.resourceURL else {
-            NSLog("mote: no resource URL")
+            NSLog("agentum-notes: no resource URL")
             return
         }
         let page = resourceURL.appendingPathComponent("web/\(surface.page)")
-        NSLog("mote: loading \(page.path)")
+        NSLog("agentum-notes: loading \(page.path)")
         view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
     }
 
@@ -817,7 +844,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.delegate = self
-        panel.title = "Mote"
+        panel.title = "Quick Note"
 
         let opaque = ProcessInfo.processInfo.environment["FLOATNOTE_OPAQUE"] == "1"
         cardColor = nsColor(selectedPalette()["ground"] ?? "#0B0D10")
@@ -962,7 +989,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                                          GetApplicationEventTarget(),
                                          0,
                                          &hotKeyRef)
-        NSLog("mote: hotkey status=\(status) registered=\(hotKeyRef != nil)")
+        NSLog("agentum-notes: hotkey status=\(status) registered=\(hotKeyRef != nil)")
     }
 
     // MARK: Status item
@@ -970,7 +997,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem.button {
-            let image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Mote")
+            let image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Agentum Notes")
             image?.isTemplate = true
             button.image = image
         }
@@ -978,7 +1005,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let notes = NSMenuItem(title: "Open Notes", action: #selector(showNotesFromMenu), keyEquivalent: "")
         notes.target = self
         menu.addItem(notes)
-        let show = NSMenuItem(title: "Show Floating Note", action: #selector(showFromMenu), keyEquivalent: "")
+        let show = NSMenuItem(title: "Show Quick Note", action: #selector(showFromMenu), keyEquivalent: "")
         show.target = self
         menu.addItem(show)
         let folder = NSMenuItem(title: "Open Notes Folder", action: #selector(openFolderFromMenu), keyEquivalent: "")
@@ -998,7 +1025,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         menu.addItem(appearanceItem)
 
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Mote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit Agentum Notes", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
         statusItem.menu = menu
         updateAppearanceMenu()
@@ -1014,7 +1041,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // MARK: Show / hide
 
     func toggle() {
-        NSLog("mote: toggle visible=\(panel.isVisible) key=\(panel.isKeyWindow) active=\(NSApp.isActive)")
+        NSLog("agentum-notes: toggle visible=\(panel.isVisible) key=\(panel.isKeyWindow) active=\(NSApp.isActive)")
         if panel.isVisible { hideWindow() } else { showWindow() }
     }
 
@@ -1024,13 +1051,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()
-        NSLog("mote: showWindow ready=\(ready) visible=\(panel.isVisible) activeSpace=\(panel.isOnActiveSpace) frame=\(panel.frame)")
+        NSLog("agentum-notes: showWindow ready=\(ready) visible=\(panel.isVisible) activeSpace=\(panel.isOnActiveSpace) frame=\(panel.frame)")
         if ready { emit("shown", [:]) }
     }
 
     func hideWindow() {
         guard panel.isVisible else { return }
-        NSLog("mote: hideWindow")
+        NSLog("agentum-notes: hideWindow")
         saveGeometry()
         emit("hiding", [:])
         panel.orderOut(nil)
@@ -1049,14 +1076,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func becameReady(_ surface: Surface) {
         if surface == .notes {
             notesReady = true
-            NSLog("mote: notes ready")
+            NSLog("agentum-notes: notes ready")
             let pending = pendingNotes
             pendingNotes = []
             for (name, data) in pending { emit(name, data, to: .notes) }
             return
         }
         ready = true
-        NSLog("mote: becameReady visible=\(panel.isVisible) activeSpace=\(panel.isOnActiveSpace)")
+        NSLog("agentum-notes: becameReady visible=\(panel.isVisible) activeSpace=\(panel.isOnActiveSpace)")
         if ProcessInfo.processInfo.environment["FLOATNOTE_DEBUG_THEME"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 let js = """
@@ -1072,7 +1099,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 })
                 """
                 self.webView.evaluateJavaScript(js) { result, error in
-                    NSLog("mote: theme debug \(result ?? "nil") \(error?.localizedDescription ?? "")")
+                    NSLog("agentum-notes: theme debug \(result ?? "nil") \(error?.localizedDescription ?? "")")
                 }
             }
         }
@@ -1138,7 +1165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func hubFetch(_ args: [String: Any], completion: @escaping (Bool, Any) -> Void) {
         guard let hub = device.hub else {
-            completion(false, "Mote has no hub configured.")
+            completion(false, "Agentum Notes has no hub configured.")
             return
         }
         guard let method = (args["method"] as? String)?.uppercased(),
@@ -1258,15 +1285,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        NSLog("mote: web view loaded")
+        NSLog("agentum-notes: web view loaded")
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        NSLog("mote: web view failed: \(error)")
+        NSLog("agentum-notes: web view failed: \(error)")
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        NSLog("mote: provisional load failed: \(error)")
+        NSLog("agentum-notes: provisional load failed: \(error)")
     }
 
     func webView(_ webView: WKWebView,
@@ -1323,8 +1350,8 @@ final class HubTrust: NSObject, URLSessionDelegate {
 // MARK: - Self test
 
 func runSelfTest() -> Int32 {
-    guard ProcessInfo.processInfo.environment["MOTE_DIR"] != nil || ProcessInfo.processInfo.environment["FLOATNOTE_DIR"] != nil else {
-        print("selftest: set MOTE_DIR to a disposable directory")
+    guard ProcessInfo.processInfo.environment["AGENTUM_NOTES_DIR"] != nil || ProcessInfo.processInfo.environment["FLOATNOTE_DIR"] != nil else {
+        print("selftest: set AGENTUM_NOTES_DIR to a disposable directory")
         return 1
     }
     var failures = 0
@@ -1339,7 +1366,7 @@ func runSelfTest() -> Int32 {
     check(titleOf("- [ ] a task") == "a task", "title of checklist")
     check(subtitleOf("# Hello\n\nsecond line") == "second line", "subtitle")
 
-    let web = URL(fileURLWithPath: "/Applications/Mote.app/Contents/Resources/web", isDirectory: true)
+    let web = URL(fileURLWithPath: "/Applications/Agentum Notes.app/Contents/Resources/web", isDirectory: true)
     check(allowedPage(web.appendingPathComponent("index.html")), "floating page may load")
     check(allowedPage(web.appendingPathComponent("notes.html")), "notes page may load")
     check(!allowedPage(web.appendingPathComponent("other.html")), "other pages may not load")
@@ -1389,6 +1416,8 @@ func runSelfTest() -> Int32 {
 if CommandLine.arguments.contains("--selftest") {
     exit(runSelfTest())
 }
+
+migrateFromMote()
 
 let application = NSApplication.shared
 let appDelegate = AppDelegate()

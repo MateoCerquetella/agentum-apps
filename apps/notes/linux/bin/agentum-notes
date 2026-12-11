@@ -1,6 +1,6 @@
 #!/bin/sh
-# Mote: `mote` toggles the floating quick note; `mote --notes` shows the Notes
-# window. Either starts the app if needed.
+# Agentum Notes: `agentum-notes` toggles the Quick Note; `agentum-notes --notes`
+# shows the Notes window. Either starts the app if needed.
 # Both are hot paths: when the service is up, a plain D-Bus call (~10 ms) is
 # much cheaper than importing Python + GTK + WebKit. If the call fails (not
 # running, or an older instance without the `notes` action), Python starts the
@@ -9,8 +9,8 @@ SELF=$(readlink -f -- "$0")
 ROOT=$(dirname "$(dirname "$SELF")")
 call() {
     gdbus call --session \
-        --dest dev.agentum.mote \
-        --object-path /dev/agentum/mote \
+        --dest dev.agentum.notes \
+        --object-path /dev/agentum/notes \
         --method "$@" >/dev/null 2>&1
 }
 if [ $# -eq 0 ] && call org.freedesktop.Application.Activate "{}"; then
@@ -21,4 +21,4 @@ if [ $# -eq 1 ] && [ "$1" = --notes ] \
     exit 0
 fi
 cd "$ROOT" || exit 1
-exec python3 -c 'import sys; from mote.app import main; sys.exit(main())' "$@"
+exec python3 -c 'import sys; from agentum_notes.app import main; sys.exit(main())' "$@"
