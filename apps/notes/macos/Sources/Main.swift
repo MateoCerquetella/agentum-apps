@@ -344,6 +344,15 @@ func saveSync(_ value: Any) throws {
     try data.write(to: syncFile, options: .atomic)
 }
 
+/// The release this copy is (notes-<build>, written by CI into Resources). The background updater
+/// replaces the app under a running copy; when this no longer matches the running one, the app
+/// restarts into the new one once no window is open.
+func installedRelease() -> String {
+    guard let url = Bundle.main.resourceURL?.appendingPathComponent("release"),
+          let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 func autostartEnabled() -> Bool {
     FileManager.default.fileExists(atPath: loginItem.path)
 }
@@ -673,6 +682,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var appearanceMenu: NSMenu?
     var cardColor = NSColor(srgbRed: 11.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, alpha: 1)
     var applyingAppearance = false
+    let runningRelease = installedRelease()
+    var updateTimer: Timer?
+    var restarting = false
 
     var appearanceValue: String { appearancePref.rawValue }
 
@@ -692,7 +704,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         buildNotesWindow()
         buildStatusItem()
         registerHotKey()
-        NSLog("agentum-notes: launch hidden=\(startedHidden) appearance=\(appearancePref.rawValue) frame=\(panel.frame) visible=\(panel.isVisible)")
+        updateTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            self?.restartIfUpdated()
+        }
+        NSLog("agentum-notes: launch release=\(runningRelease) hidden=\(startedHidden) appearance=\(appearancePref.rawValue) frame=\(panel.frame) visible=\(panel.isVisible)")
         // The floating panel starts hidden; the hotkey shows it. A normal launch
         // opens the Notes window, the login item (--hidden) does not.
         if !startedHidden { showNotes() }
@@ -806,6 +821,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func hideNotes() {
         notesWindow?.orderOut(nil)
+        checkUpdateSoon()
+    }
+
+    // MARK: Updates
+
+    /// After a hide: give the page a moment to save, then see whether an update is waiting.
+    func checkUpdateSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.restartIfUpdated() }
+    }
+
+    /// Restart into a newer release the updater installed, once no window is open (so nothing is
+    /// mid-edit). The new copy starts hidden and waits for this one to quit (it holds the hotkey).
+    func restartIfUpdated() {
+        let release = installedRelease()
+        guard !release.isEmpty, release != runningRelease, !restarting else { return }
+        guard !panel.isVisible, notesWindow?.isVisible != true else { return }
+        restarting = true
+        NSLog("agentum-notes: restarting into \(release) (was \(runningRelease))")
+        saveGeometry()
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        config.addsToRecentItems = false
+        config.arguments = ["--hidden", "--after", String(getpid())]
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
+            DispatchQueue.main.async {
+                if let error = error {
+                    NSLog("agentum-notes: couldn't start \(release): \(error.localizedDescription)")
+                    self.restarting = false
+                    return
+                }
+                NSApp.terminate(nil)
+            }
+        }
     }
 
     func loadPage(_ surface: Surface, into view: WKWebView) {
@@ -1061,6 +1110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         saveGeometry()
         emit("hiding", [:])
         panel.orderOut(nil)
+        checkUpdateSoon()
         // A regular app keeps focus with no window on screen; hand it back to the
         // app the quick note was called over, as the menu-bar app did.
         if notesWindow?.isVisible != true { NSApp.hide(nil) }
@@ -1415,6 +1465,16 @@ func runSelfTest() -> Int32 {
 
 if CommandLine.arguments.contains("--selftest") {
     exit(runSelfTest())
+}
+
+// A restart into an update (see restartIfUpdated): let the old copy quit first, it holds the hotkey.
+if let i = CommandLine.arguments.firstIndex(of: "--after"), i + 1 < CommandLine.arguments.count,
+   let old = pid_t(CommandLine.arguments[i + 1]) {
+    var waited = 0
+    while kill(old, 0) == 0 && waited < 100 {
+        usleep(100_000)
+        waited += 1
+    }
 }
 
 migrateFromMote()

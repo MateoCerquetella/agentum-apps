@@ -53,8 +53,17 @@ cp "$ROOT/data/agentum-notes.service" "$UNIT_DIR/agentum-notes.service"
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload 2>/dev/null || true
     systemctl --user enable agentum-notes.service 2>/dev/null || true
-    # Restart so a running Agentum Notes picks up the new code (and its `notes` action).
-    systemctl --user restart agentum-notes.service 2>/dev/null || true
+    # Restart so a running Agentum Notes picks up the new code (and its `notes` action). The
+    # background updater (AGENTUM_NOTES_UPDATE=1) doesn't: the app restarts itself once no window
+    # is open, so an update never closes a note you're writing.
+    if [ -z "${AGENTUM_NOTES_UPDATE:-}" ]; then
+        systemctl --user restart agentum-notes.service 2>/dev/null || true
+    fi
+fi
+
+# Last, so a running app only sees the new release once every file is in place.
+if [ -f "$ROOT/../release" ]; then
+    cp "$ROOT/../release" "$APP_DIR/release"
 fi
 
 echo "installed $APP_DIR"

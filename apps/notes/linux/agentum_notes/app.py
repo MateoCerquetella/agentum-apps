@@ -41,6 +41,9 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web" / "index.html"
 NOTES_WEB = ROOT / "web" / "notes.html"
 FLOAT_TITLE = "Quick Note"
+# The release this copy is (notes-<build>, written by CI). The updater replaces the files under a
+# running app; when this file no longer matches, the app restarts itself once no window is open.
+RELEASE_FILE = ROOT / "release"
 NOTES_TITLE = "Notes"
 
 # device.json is shared with Agentum's Floatnote, so it stays in its folder.
@@ -380,6 +383,16 @@ def set_login(enabled: bool) -> None:
 
 # --- hub ---------------------------------------------------------------------
 
+def installed_release() -> str:
+    try:
+        return RELEASE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+RUNNING_RELEASE = installed_release()
+
+
 def _hub_fetch(args: dict) -> dict:
     if not HUB:
         raise RuntimeError("Agentum Notes has no hub configured.")
@@ -477,6 +490,8 @@ class NotesApp(Gtk.Application):
         action = Gio.SimpleAction.new("notes", None)
         action.connect("activate", lambda *_: self.show_notes())
         self.add_action(action)
+        # The updater swaps in a new release under us: take it once no window is open.
+        GLib.timeout_add_seconds(300, self._restart_if_updated)
 
     @property
     def window(self):
@@ -603,6 +618,7 @@ class NotesApp(Gtk.Application):
     def hide_notes(self) -> None:
         if self.notes.window and self.notes.window.get_visible():
             self.notes.window.hide()
+            self._check_update_soon()
 
     def _place(self) -> bool:
         client = own_client()
@@ -635,6 +651,7 @@ class NotesApp(Gtk.Application):
             self.save_geometry()
             self._emit("hiding", {})
             self.window.hide()
+            self._check_update_soon()
 
     def quit_soon(self) -> bool:
         if self.window and self.window.get_visible():
@@ -644,6 +661,25 @@ class NotesApp(Gtk.Application):
         self.hide_notes()
         GLib.timeout_add(400, lambda: (self.quit(), False)[1])
         return False
+
+    def _restart_if_updated(self) -> bool:
+        """Restart into a newer release the updater installed, if no window is open (so nothing is
+        mid-edit). Returns True to keep the 5-minute check running."""
+        release = installed_release()
+        if not release or release == RUNNING_RELEASE:
+            return True
+        if any(p.window is not None and p.window.get_visible() for p in self.panes):
+            return True
+        launcher = ROOT / "bin" / "agentum-notes"
+        if not launcher.exists():
+            return True
+        print(f"agentum-notes: restarting into {release} (was {RUNNING_RELEASE or 'unknown'})", file=sys.stderr, flush=True)
+        os.execv(str(launcher), [str(launcher), "--hidden"])
+        return False
+
+    def _check_update_soon(self) -> None:
+        # After a hide: give the page a moment to save, then see whether an update is waiting.
+        GLib.timeout_add_seconds(5, lambda: (self._restart_if_updated(), False)[1])
 
     def toggle(self) -> None:
         if self.window and self.window.get_visible() and self.window.is_active():

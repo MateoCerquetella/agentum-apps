@@ -36,6 +36,13 @@ curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/
 It replaces an earlier install under the old name, Mote (`sh -s mote` still
 works), and opens the Notes window.
 
+After that it updates itself. Every hour a background job (a LaunchAgent on a
+Mac, the `agentum-notes-update.timer` systemd unit on Linux) runs
+`sh -s notes --update`, which does nothing unless there is a newer release. A new
+release is installed without closing anything, and the app restarts into it once
+none of its windows is open. The Mac log is `~/Library/Logs/Agentum Notes update.log`;
+on Linux, `journalctl --user -u agentum-notes-update`.
+
 From this checkout:
 
 ```sh

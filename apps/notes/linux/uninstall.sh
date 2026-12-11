@@ -8,7 +8,12 @@ APPDIR="$PREFIX/share/agentum-notes"
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user disable --now agentum-notes.service 2>/dev/null || true
 fi
-rm -f "$HOME/.config/systemd/user/agentum-notes.service"
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    systemctl --user disable --now agentum-notes-update.timer 2>/dev/null || true
+fi
+rm -f "$HOME/.config/systemd/user/agentum-notes.service" \
+    "$HOME/.config/systemd/user/agentum-notes-update.service" \
+    "$HOME/.config/systemd/user/agentum-notes-update.timer"
 rm -f "$HOME/.config/autostart/agentum-notes.desktop"
 rm -f "$HOME/.local/share/applications/agentum-notes.desktop"
 rm -f "$PREFIX/bin/agentum-notes" "$PREFIX/bin/agentum-notes-toggle"
