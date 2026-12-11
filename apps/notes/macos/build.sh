@@ -17,6 +17,16 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 rsync -a "$WEB/" "$APP/Contents/Resources/web/"
 
+# The app icon: every size macOS asks for, from the 1024px render of ../icon/agentum-notes.svg.
+ICONSET="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+    sips -z $size $size "$ROOT/../icon/agentum-notes-1024.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) "$ROOT/../icon/agentum-notes-1024.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$(dirname "$ICONSET")"
+
 sources=("$ROOT/Sources/Main.swift")
 flags=(-O -swift-version 5 -framework Cocoa -framework WebKit -framework Carbon -framework Security)
 

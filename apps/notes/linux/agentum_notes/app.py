@@ -862,6 +862,7 @@ class NotesApp(Gtk.Application):
 
 def main() -> int:
     GLib.set_prgname("agentum-notes")
+    Gtk.Window.set_default_icon_name("agentum-notes")
     migrate_old_files()
     app = NotesApp()
     for sig in (signal.SIGTERM, signal.SIGINT):

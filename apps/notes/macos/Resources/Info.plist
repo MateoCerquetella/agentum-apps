@@ -8,6 +8,8 @@
     <string>Agentum Notes</string>
     <key>CFBundleExecutable</key>
     <string>AgentumNotes</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.agentum.notes</string>
     <key>CFBundleInfoDictionaryVersion</key>

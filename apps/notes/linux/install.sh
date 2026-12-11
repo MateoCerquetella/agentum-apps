@@ -7,6 +7,7 @@ APP_DIR="$HOME/.local/share/agentum-notes"
 BIN_DIR="$HOME/.local/bin"
 UNIT_DIR="$HOME/.config/systemd/user"
 DESKTOP_DIR="$HOME/.local/share/applications"
+ICON_DIR="$HOME/.local/share/icons/hicolor"
 
 if [ ! -f "$ROOT/../web/index.html" ] || [ ! -f "$ROOT/../web/notes.html" ]; then
     echo "Agentum Notes: build the web bundle first with ../build.sh" >&2
@@ -32,6 +33,15 @@ chmod +x "$APP_DIR/bin/agentum-notes" "$APP_DIR/bin/agentum-notes-toggle"
 
 ln -sf "$APP_DIR/bin/agentum-notes" "$BIN_DIR/agentum-notes"
 ln -sf "$APP_DIR/bin/agentum-notes-toggle" "$BIN_DIR/agentum-notes-toggle"
+
+if [ -f "$ROOT/../icon/agentum-notes.svg" ]; then
+    mkdir -p "$ICON_DIR/scalable/apps" "$ICON_DIR/256x256/apps"
+    cp "$ROOT/../icon/agentum-notes.svg" "$ICON_DIR/scalable/apps/agentum-notes.svg"
+    cp "$ROOT/../icon/agentum-notes-256.png" "$ICON_DIR/256x256/apps/agentum-notes.png"
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -q -t "$ICON_DIR" 2>/dev/null || true
+    fi
+fi
 
 sed "s|^Exec=agentum-notes|Exec=$BIN_DIR/agentum-notes|" "$ROOT/packaging/agentum-notes.desktop" \
     > "$DESKTOP_DIR/agentum-notes.desktop"
