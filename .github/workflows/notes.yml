@@ -1,20 +1,20 @@
-name: Mote
+name: Agentum Notes
 
-# Builds the native Mote hosts: a universal macOS app and a Linux tarball. The
-# editor and sync engine come from the pinned Agentum submodule.
+# Builds the native Agentum Notes hosts: a universal macOS app and a Linux
+# tarball. The editor and sync engine come from the pinned Agentum submodule.
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/mote.yml'
-      - 'apps/mote/**'
+      - '.github/workflows/notes.yml'
+      - 'apps/notes/**'
       - 'agentum'
       - 'install.sh'
   pull_request:
     paths:
-      - '.github/workflows/mote.yml'
-      - 'apps/mote/**'
+      - '.github/workflows/notes.yml'
+      - 'apps/notes/**'
       - 'agentum'
       - 'install.sh'
 
@@ -40,31 +40,31 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Build the shared editor
-        run: apps/mote/build.sh
+        run: apps/notes/build.sh
       - name: Build and test the macOS app
         if: runner.os == 'macOS'
         run: |
-          MOTE_UNIVERSAL=1 apps/mote/macos/build.sh
+          AGENTUM_NOTES_UNIVERSAL=1 apps/notes/macos/build.sh
           testdir=$(mktemp -d)
-          MOTE_DIR="$testdir" apps/mote/macos/Mote.app/Contents/MacOS/Mote --selftest
+          AGENTUM_NOTES_DIR="$testdir" "apps/notes/macos/Agentum Notes.app/Contents/MacOS/AgentumNotes" --selftest
           rm -rf "$testdir"
-          lipo -info apps/mote/macos/Mote.app/Contents/MacOS/Mote
+          lipo -info "apps/notes/macos/Agentum Notes.app/Contents/MacOS/AgentumNotes"
       - name: Package the macOS app
         if: runner.os == 'macOS'
         run: |
           mkdir -p out
-          hdiutil create -volname Mote -srcfolder apps/mote/macos/Mote.app -ov -format UDZO out/Mote-macos-universal.dmg
+          hdiutil create -volname "Agentum Notes" -srcfolder "apps/notes/macos/Agentum Notes.app" -ov -format UDZO out/Agentum-Notes-macos-universal.dmg
       - name: Check and package the Linux app
         if: runner.os == 'Linux'
         run: |
-          python3 -m py_compile apps/mote/linux/mote/app.py
-          mkdir -p out/Mote
-          cp -R apps/mote/linux out/Mote/linux
-          cp -R apps/mote/web out/Mote/web
-          tar -czf out/Mote-linux-x86_64.tar.gz -C out Mote
+          python3 -m py_compile apps/notes/linux/agentum_notes/app.py
+          mkdir -p out/AgentumNotes
+          cp -R apps/notes/linux out/AgentumNotes/linux
+          cp -R apps/notes/web out/AgentumNotes/web
+          tar -czf out/Agentum-Notes-linux-x86_64.tar.gz -C out AgentumNotes
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: mote-${{ matrix.artifact }}
+          name: notes-${{ matrix.artifact }}
           path: out/*
           if-no-files-found: error
 
@@ -75,7 +75,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: mote-publish
+      group: notes-publish
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -87,15 +87,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="mote-${GITHUB_RUN_NUMBER}"
+          tag="notes-${GITHUB_RUN_NUMBER}"
           mkdir out
-          cp build/mote-macos-universal/*.dmg out/Mote-macos-universal.dmg
-          cp build/mote-linux-x86_64/*.tar.gz out/Mote-linux-x86_64.tar.gz
+          cp build/notes-macos-universal/*.dmg out/Agentum-Notes-macos-universal.dmg
+          cp build/notes-linux-x86_64/*.tar.gz out/Agentum-Notes-linux-x86_64.tar.gz
           (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
-          notes="Mote from ${GITHUB_SHA::8} on main.
+          notes="Agentum Notes from ${GITHUB_SHA::8} on main.
 
-          Install or update on a Mac or Linux machine (it always takes the newest Mote release):
+          Install or update on a Mac or Linux machine (it always takes the newest Agentum Notes release):
 
-              curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh -s mote"
-          gh release create "$tag" out/* --title "Mote build ${GITHUB_RUN_NUMBER}" --notes "$notes" \
+              curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/install.sh | sh -s notes"
+          gh release create "$tag" out/* --title "Agentum Notes build ${GITHUB_RUN_NUMBER}" --notes "$notes" \
             --target "$GITHUB_SHA" --prerelease --latest=false

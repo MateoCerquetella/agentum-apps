@@ -1,11 +1,11 @@
 [Unit]
-Description=Mote notes (starts hidden; `mote` toggles the quick note, `mote --notes` opens Notes)
+Description=Agentum Notes (starts hidden; `agentum-notes` toggles the Quick Note, `agentum-notes --notes` opens Notes)
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/share/mote/bin/mote --background
+ExecStart=%h/.local/share/agentum-notes/bin/agentum-notes --hidden
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=5

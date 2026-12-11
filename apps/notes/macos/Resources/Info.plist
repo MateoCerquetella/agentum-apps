@@ -5,15 +5,15 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Mote</string>
+    <string>Agentum Notes</string>
     <key>CFBundleExecutable</key>
-    <string>Mote</string>
+    <string>AgentumNotes</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.agentum.mote</string>
+    <string>dev.agentum.notes</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Mote</string>
+    <string>Agentum Notes</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -25,7 +25,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
-    <string>Mote from Agentum</string>
+    <string>Agentum Notes from Agentum</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>

@@ -1,23 +1,25 @@
-# Mote
+# Agentum Notes
 
-![Mote: a floating note on the desktop](docs/screenshot.png)
+![Agentum Notes: the Quick Note floating on the desktop](docs/screenshot.png)
 
 Agentum's Notes app for the Mac and Linux: a Notes window laid out like Apple
 Notes (the list, and the note as rich text), and a floating quick note on a
-global shortcut as the extra. It is the native counterpart of **Notes** in
+global shortcut (the Quick Note) as the extra. It is the native counterpart of **Notes** in
 Agentum: the same editor, the same plain `.md` files in `~/Documents/Notes`,
 and the same hub sync.
 
 - **macOS:** the Notes app for the Mac, built with Swift and WKWebView. It has
   a Dock icon and a Notes window: a list of notes and a rich-text editor over
-  the same files. **Cmd+Shift+'** shows or hides the floating quick note, and a
-  note can be floated from the Notes window. The login item starts it without
-  the window; click the Dock icon or press Cmd+0 to open Notes.
-- **Linux:** a GTK/WebKit Notes app (**Mote Notes** in your launcher) with the
-  floating note as a quick extra. `mote --notes` opens the Notes window, and
-  `mote` toggles the floating quick note; bind that in your compositor
-  (Ctrl+Shift+' on X11, a `mote-toggle` command on Hyprland). The launcher's
-  **Quick Note** action runs `mote` too. Closing either window only hides it.
+  the same files. **Cmd+Shift+'** shows or hides the floating Quick Note, and a
+  note can be floated from the Notes window. The installer opens the Notes
+  window; the login item starts the app without it, so click the Dock icon or
+  press Cmd+0 to open Notes.
+- **Linux:** a GTK/WebKit Notes app (**Agentum Notes** in your launcher) with
+  the Quick Note as the extra. `agentum-notes --notes` opens the Notes window,
+  and `agentum-notes` toggles the Quick Note; bind that in your compositor
+  (Ctrl+Shift+' on X11, an `agentum-notes-toggle` command on Hyprland). The
+  launcher's **Quick Note** action runs `agentum-notes` too. Closing either
+  window only hides it.
 
 Notes sync through Agentum's device API when `device.json` has a `hub` object.
 The Markdown files stay the working copy; an edit reaches the other computer in
@@ -28,32 +30,36 @@ the same folder.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s mote
+curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s notes
 ```
+
+It replaces an earlier install under the old name, Mote (`sh -s mote` still
+works), and opens the Notes window.
 
 From this checkout:
 
 ```sh
 ./build.sh                 # the shared web bundle from the Agentum submodule
-macos/install.sh           # a Mac: ~/Applications/Mote.app (Notes) + login item
-linux/install.sh           # Linux: ~/.local/share/mote + systemd user unit
+macos/install.sh           # a Mac: ~/Applications/Agentum Notes.app + login item
+linux/install.sh           # Linux: ~/.local/share/agentum-notes + systemd user unit
 ```
 
 On Linux, install `python-gobject`, `gtk3` and `webkit2gtk-4.1` first. On Arch
 they are `python-gobject gtk3 webkit2gtk-4.1`.
 
-On Hyprland, float the quick note with a window rule. Both windows have the
-class `mote`; the quick note's title is `Mote` and the Notes window's is
-`Notes`, so match the title too or the rule floats the Notes window as well:
+On Hyprland, float the Quick Note with a window rule. Both windows have the
+class `agentum-notes`; the Quick Note's title is `Quick Note` and the Notes
+window's is `Notes`, so match the title too or the rule floats the Notes window
+as well:
 
 ```lua
 hl.window_rule({
-    match = { class = "^mote$", title = "^Mote$" },
+    match = { class = "^agentum-notes$", title = "^Quick Note$" },
     float = true,
     center = true,
     no_anim = true,
 })
-hl.bind("CTRL + SHIFT + apostrophe", hl.dsp.exec_cmd("mote-toggle"))
+hl.bind("CTRL + SHIFT + apostrophe", hl.dsp.exec_cmd("agentum-notes-toggle"))
 ```
 
 ## Configure sync
@@ -76,6 +82,11 @@ The app reads the same file as Agentum's Floatnote:
 
 The key stays in the host; the web view only asks the host to make the request.
 `notes_dir` is optional and defaults to `~/Documents/Notes`.
+
+The app keeps its own state (the Quick Note's place and size, the sync journal)
+in `~/Library/Application Support/dev.agentum.notes` on a Mac and
+`~/.local/state/agentum-notes` on Linux. On first run it copies these over from
+Mote's old locations.
 
 ## Layout
 

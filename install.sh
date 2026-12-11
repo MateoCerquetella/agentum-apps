@@ -1,10 +1,11 @@
 #!/bin/sh
 # Install or update one of Agentum's companion apps on this Mac or Linux machine, from its newest build:
 #
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s mote
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s notes
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s floatnote
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s eardrop
 #
+# `sh -s notes` installs Agentum Notes (it was Mote; `sh -s mote` still works and installs it too).
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
 # Each change on main publishes a release per app (<app>-<build>); this takes the newest, checks every
 # file against its SHA256SUMS, installs it and starts it. Nothing needs sudo.
@@ -18,11 +19,15 @@ die() { printf 'Agentum apps install: %s\n' "$*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || die "needs curl"
 
 app=${1:-}
+if [ "$app" = mote ]; then
+    say "Mote is now Agentum Notes: installing that (sh -s notes)."
+    app=notes
+fi
 case "$app" in
-mote)
-    name="Mote" mac_file=Mote-macos-universal.dmg
-    linux_file=Mote-linux-x86_64.tar.gz bin=mote scheme=agentum-mote
-    start_args=--background toggle='' category=Utility
+notes)
+    name="Agentum Notes" mac_file=Agentum-Notes-macos-universal.dmg
+    linux_file=Agentum-Notes-linux-x86_64.tar.gz bin=agentum-notes scheme=''
+    start_args=--hidden toggle=agentum-notes-toggle category=Utility
     ;;
 floatnote)
     name="Agentum Floatnote" mac_file=Agentum-Floatnote-macos-universal.dmg
@@ -34,7 +39,7 @@ eardrop)
     linux_file=Eardrop-linux-x86_64.AppImage bin=eardrop scheme=eardrop
     start_args='' toggle='' category=AudioVideo
     ;;
-*) die "which app? sh -s mote, sh -s floatnote, or sh -s eardrop" ;;
+*) die "which app? sh -s notes, sh -s floatnote, or sh -s eardrop" ;;
 esac
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentum-apps.XXXXXX")
@@ -74,7 +79,32 @@ Darwin)
     say "Downloading $name for macOS..."
     fetch "$mac_file"
     verify "$mac_file"
-    osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
+    uid=$(id -u)
+    if [ "$app" = notes ]; then
+        # The app was called Mote: remove that install (its login item and app) first.
+        if pgrep -f "Mote.app/Contents/MacOS/Mote" >/dev/null 2>&1; then
+            osascript -e 'tell application "Mote" to quit' >/dev/null 2>&1 || true
+        fi
+        launchctl bootout "gui/$uid/dev.agentum.mote" 2>/dev/null || true
+        rm -f "$HOME/Library/LaunchAgents/dev.agentum.mote.plist"
+        pkill -f "Mote.app/Contents/MacOS/Mote" 2>/dev/null || true
+        rm -rf /Applications/Mote.app "$HOME/Applications/Mote.app" 2>/dev/null || true
+        # And the separate Floatnote app before it.
+        for old in dev.floatnote.mac dev.agentum.floatnote; do
+            launchctl bootout "gui/$uid/$old" 2>/dev/null || true
+            rm -f "$HOME/Library/LaunchAgents/$old.plist"
+        done
+        pkill -f "Floatnote.app/Contents/MacOS/Floatnote" 2>/dev/null || true
+        pkill -f "Agentum Floatnote.app/Contents/MacOS" 2>/dev/null || true
+        # Then the running Agentum Notes, if this is an update.
+        if pgrep -f "$name.app/Contents/MacOS/AgentumNotes" >/dev/null 2>&1; then
+            osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
+        fi
+        launchctl bootout "gui/$uid/dev.agentum.notes" 2>/dev/null || true
+        pkill -f "$name.app/Contents/MacOS/AgentumNotes" 2>/dev/null || true
+    else
+        osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
+    fi
     mnt="$tmp/mnt"
     mkdir "$mnt"
     hdiutil attach -nobrowse -quiet -mountpoint "$mnt" "$tmp/$mac_file" || die "couldn't open the disk image"
@@ -85,19 +115,20 @@ Darwin)
     hdiutil detach -quiet "$mnt" || true
     # Builds that aren't notarized: without this, macOS blocks the first launch.
     xattr -dr com.apple.quarantine "$dest/$name.app" 2>/dev/null || true
-    if [ "$app" = mote ]; then
-        plist="$HOME/Library/LaunchAgents/dev.agentum.mote.plist"
+    if [ "$app" = notes ]; then
+        # The login item starts it hidden at login (the Dock icon and the hotkey, no window).
+        plist="$HOME/Library/LaunchAgents/dev.agentum.notes.plist"
         mkdir -p "$(dirname "$plist")"
         cat >"$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>Label</key><string>dev.agentum.mote</string>
+    <key>Label</key><string>dev.agentum.notes</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$dest/$name.app/Contents/MacOS/Mote</string>
-        <string>--background</string>
+        <string>$dest/$name.app/Contents/MacOS/AgentumNotes</string>
+        <string>$start_args</string>
     </array>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><false/>
@@ -106,18 +137,17 @@ Darwin)
 </dict>
 </plist>
 EOF
-        for old in dev.floatnote.mac dev.agentum.floatnote; do
-            launchctl bootout "gui/$(id -u)/$old" 2>/dev/null || true
-            rm -f "$HOME/Library/LaunchAgents/$old.plist"
+        launchctl bootstrap "gui/$uid" "$plist"
+        # Bootstrapping starts it hidden. Once it's up, opening the app reopens it, which shows the
+        # Notes window (opening any earlier could start a second copy).
+        i=0
+        while [ $i -lt 10 ] && ! pgrep -f "$name.app/Contents/MacOS/AgentumNotes" >/dev/null 2>&1; do
+            sleep 0.5
+            i=$((i + 1))
         done
-        pkill -f "Floatnote.app/Contents/MacOS/Floatnote" 2>/dev/null || true
-        pkill -f "Agentum Floatnote.app/Contents/MacOS" 2>/dev/null || true
-        launchctl bootout "gui/$(id -u)/dev.agentum.mote" 2>/dev/null || true
-        pkill -f "$name.app/Contents/MacOS/Mote" 2>/dev/null || true
         sleep 1
-        launchctl bootstrap "gui/$(id -u)" "$plist"
-        say "$name is installed in $dest and running hidden."
-        say "Press Cmd+Shift+' in any app."
+        open "$dest/$name.app"
+        say "$name is installed in $dest. The Notes window is open; Cmd+Shift+' is the quick note."
         exit 0
     fi
     open "$dest/$name.app"
@@ -126,16 +156,48 @@ EOF
     [ "$app" = eardrop ] && say "The first time, allow the microphone and screen and system audio recording when macOS asks."
     ;;
 Linux)
-    if [ "$app" = mote ]; then
+    if [ "$app" = notes ]; then
         [ "$(uname -m)" = x86_64 ] || die "built for x86_64 Linux only so far (this is $(uname -m))"
         say "Downloading $name for Linux..."
         fetch "$linux_file"
         verify "$linux_file"
         tar -xzf "$tmp/$linux_file" -C "$tmp" || die "couldn't unpack $linux_file"
-        sh "$tmp/Mote/linux/install.sh" || die "couldn't install Mote"
-        (nohup "$HOME/.local/bin/mote" --background >/dev/null 2>&1 &) || true
-        say "$name is installed and running hidden."
-        say "Press Ctrl+Shift+' (bind mote-toggle in your compositor)."
+        bindir=$HOME/.local/bin
+        apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+        has_systemd=
+        systemctl --user show-environment >/dev/null 2>&1 && has_systemd=1
+        # The app was called Mote: remove that install first.
+        [ -n "$has_systemd" ] && { systemctl --user disable --now mote.service >/dev/null 2>&1 || true; }
+        pkill -f "from mote.app import" >/dev/null 2>&1 || true
+        rm -rf "$HOME/.local/share/mote"
+        rm -f "$bindir/mote" "$bindir/mote-toggle" "$apps/mote.desktop" \
+            "$HOME/.config/systemd/user/mote.service" "$HOME/.config/autostart/mote.desktop"
+        # And the separate Floatnote app before it.
+        pkill -f "$bindir/agentum-floatnote.AppImage" >/dev/null 2>&1 || true
+        rm -f "$bindir/agentum-floatnote" "$bindir/agentum-floatnote.AppImage" "$bindir/agentum-floatnote-toggle" \
+            "$apps/agentum-floatnote.desktop" "$HOME/.config/autostart/Agentum Floatnote.desktop"
+        sh "$tmp/AgentumNotes/linux/install.sh" || die "couldn't install $name"
+        if [ -n "$has_systemd" ]; then
+            systemctl --user start agentum-notes.service >/dev/null 2>&1 || true
+            # Wait for it to be up, so the Notes window opens in it rather than in a second copy.
+            i=0
+            while [ $i -lt 20 ] && command -v gdbus >/dev/null 2>&1 &&
+                ! gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+                    --method org.freedesktop.DBus.NameHasOwner dev.agentum.notes 2>/dev/null | grep -q true; do
+                sleep 0.5
+                i=$((i + 1))
+            done
+        fi
+        (nohup "$bindir/agentum-notes" --notes >/dev/null 2>&1 &) || true
+        say "$name is installed and the Notes window is open (Agentum Notes in your launcher)."
+        if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+            say "For the quick note, your compositor owns the shortcut. For Hyprland, add:"
+            say "  hl.bind(\"CTRL + SHIFT + apostrophe\", hl.dsp.exec_cmd(\"$bindir/$toggle\"))"
+            say "and float it with a window rule matching class ^agentum-notes\$ and title ^Quick Note\$."
+        else
+            say "For the quick note, bind $bindir/$toggle to Ctrl+Shift+' in your desktop's shortcuts."
+        fi
+        case ":$PATH:" in *":$bindir:"*) ;; *) say "Add $bindir to your PATH to run $bin from a terminal." ;; esac
         exit 0
     fi
     [ "$(uname -m)" = x86_64 ] || die "built for x86_64 Linux only so far (this is $(uname -m))"

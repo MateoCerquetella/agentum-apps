@@ -1,12 +1,13 @@
-"""Mote: Agentum's Notes app, with a floating quick note on a hotkey.
+"""Agentum Notes: Agentum's Notes app, with a floating Quick Note on a hotkey.
 
 One GtkApplication owns two windows, each with a WebKit view running the shared
-editor from Agentum's Floatnote plugin: the undecorated floating quick note
-(`web/index.html`, title "Mote") and the Notes window (`web/notes.html`, title
-"Notes"). Running `mote` toggles the quick note, so a compositor keybind on
-`mote` is all the hotkey wiring needed; `mote --notes` shows the Notes window.
+editor from Agentum's Floatnote plugin: the undecorated floating Quick Note
+(`web/index.html`, title "Quick Note") and the Notes window (`web/notes.html`,
+title "Notes"). Running `agentum-notes` toggles the Quick Note, so a compositor
+keybind on `agentum-notes` is all the hotkey wiring needed;
+`agentum-notes --notes` shows the Notes window.
 
-Notes are plain Markdown files in $MOTE_DIR (or the device's notes_dir),
+Notes are plain Markdown files in $AGENTUM_NOTES_DIR (or the device's notes_dir),
 defaulting to ~/Documents/Notes. The web bundle syncs them through the hub when
 device.json has a `hub` object; the device key never reaches the web view.
 """
@@ -16,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import ssl
 import subprocess
@@ -34,16 +36,16 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2  # noqa: E402
 
-APP_ID = "dev.agentum.mote"
+APP_ID = "dev.agentum.notes"
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web" / "index.html"
 NOTES_WEB = ROOT / "web" / "notes.html"
-FLOAT_TITLE = "Mote"
+FLOAT_TITLE = "Quick Note"
 NOTES_TITLE = "Notes"
 
+# device.json is shared with Agentum's Floatnote, so it stays in its folder.
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dev.agentum.floatnote"
 DEVICE_FILE = CONFIG_DIR / "device.json"
-SYNC_FILE = CONFIG_DIR / "sync-mote.json"
 try:
     DEVICE = json.loads(DEVICE_FILE.read_text())
 except (OSError, ValueError):
@@ -51,15 +53,36 @@ except (OSError, ValueError):
 HUB = DEVICE.get("hub") if isinstance(DEVICE.get("hub"), dict) else None
 
 _default_notes = Path.home() / "Documents" / "Notes"
-_notes = os.environ.get("MOTE_DIR") or os.environ.get("FLOATNOTE_DIR") or DEVICE.get("notes_dir")
+_notes = (os.environ.get("AGENTUM_NOTES_DIR") or os.environ.get("MOTE_DIR")
+          or os.environ.get("FLOATNOTE_DIR") or DEVICE.get("notes_dir"))
 NOTES_DIR = Path(_notes).expanduser() if _notes else _default_notes
 
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
-STATE_FILE = STATE_DIR / "mote" / "state.json"
+STATE_FILE = STATE_DIR / "agentum-notes" / "state.json"
 LEGACY_STATE_FILE = STATE_DIR / "floatnote" / "state.json"
 GEOMETRY_FILE = STATE_FILE.with_name("geometry.txt")
-AUTOSTART_FILE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / "mote.desktop"
-DEBUG = bool(os.environ.get("MOTE_DEBUG") or os.environ.get("FLOATNOTE_DEBUG"))
+SYNC_FILE = STATE_FILE.with_name("sync.json")
+AUTOSTART_FILE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / "agentum-notes.desktop"
+DEBUG = bool(os.environ.get("AGENTUM_NOTES_DEBUG") or os.environ.get("FLOATNOTE_DEBUG"))
+
+# Before the rename to Agentum Notes the app was Mote, and kept these files elsewhere.
+OLD_FILES = (
+    (STATE_DIR / "mote" / "state.json", STATE_FILE),
+    (STATE_DIR / "mote" / "geometry.txt", GEOMETRY_FILE),
+    (CONFIG_DIR / "sync-mote.json", SYNC_FILE),
+)
+
+
+def migrate_old_files() -> None:
+    """Copy Mote's state, geometry and sync journal over, once: only when the new file is missing."""
+    for old, new in OLD_FILES:
+        if new.exists() or not old.exists():
+            continue
+        try:
+            new.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(old, new)
+        except OSError as error:
+            print("agentum-notes: could not copy", old, error, file=sys.stderr)
 
 _ID_RE = re.compile(r"^[A-Za-z0-9._ -]+$")
 
@@ -324,7 +347,7 @@ def login_enabled() -> bool:
         return True
     try:
         result = subprocess.run(
-            ["systemctl", "--user", "is-enabled", "mote.service"],
+            ["systemctl", "--user", "is-enabled", "agentum-notes.service"],
             capture_output=True, text=True, timeout=2,
         )
         return result.stdout.strip() == "enabled"
@@ -336,20 +359,20 @@ def set_login(enabled: bool) -> None:
     if not enabled:
         AUTOSTART_FILE.unlink(missing_ok=True)
         try:
-            subprocess.run(["systemctl", "--user", "disable", "mote.service"],
+            subprocess.run(["systemctl", "--user", "disable", "agentum-notes.service"],
                            capture_output=True, timeout=3)
         except (OSError, subprocess.SubprocessError):
             pass
         return
     AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
-    executable = Path.home() / ".local" / "bin" / "mote"
+    executable = Path.home() / ".local" / "bin" / "agentum-notes"
     if not executable.exists():
         executable = Path(sys.argv[0]).resolve()
     AUTOSTART_FILE.write_text(
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=Mote\n"
-        f"Exec={executable} --background\n"
+        "Name=Agentum Notes\n"
+        f"Exec={executable} --hidden\n"
         "X-GNOME-Autostart-enabled=true\n",
         encoding="utf-8",
     )
@@ -359,7 +382,7 @@ def set_login(enabled: bool) -> None:
 
 def _hub_fetch(args: dict) -> dict:
     if not HUB:
-        raise RuntimeError("Mote has no hub configured.")
+        raise RuntimeError("Agentum Notes has no hub configured.")
     method = str(args.get("method", "GET")).upper()
     path = str(args.get("path", ""))
     if method not in {"GET", "PUT", "POST", "DELETE"} or not path.startswith("/api/floatnote-device/"):
@@ -442,7 +465,7 @@ def take_queued(pane: Pane) -> list:
     return out
 
 
-class Mote(Gtk.Application):
+class NotesApp(Gtk.Application):
     def __init__(self) -> None:
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.floating = Pane(FLOAT)
@@ -450,7 +473,7 @@ class Mote(Gtk.Application):
         self.panes = (self.floating, self.notes)
         self._press = None
         self._place_tries = 0
-        # `mote --notes` from bin/mote's fast path: org.freedesktop.Application.ActivateAction.
+        # `agentum-notes --notes` from bin/agentum-notes's fast path: org.freedesktop.Application.ActivateAction.
         action = Gio.SimpleAction.new("notes", None)
         action.connect("activate", lambda *_: self.show_notes())
         self.add_action(action)
@@ -468,7 +491,8 @@ class Mote(Gtk.Application):
         first = self.window is None
         if first:
             self._build()
-        if "--background" in args:
+        # The service and login item pass --hidden (--background from Mote's).
+        if "--hidden" in args or "--background" in args:
             if first:
                 self.hold()
             return 0
@@ -495,7 +519,7 @@ class Mote(Gtk.Application):
         self.hold()
         win = Gtk.Window(title=FLOAT_TITLE)
         self.add_window(win)
-        win.set_wmclass("mote", "mote")
+        win.set_wmclass("agentum-notes", "agentum-notes")
         win.set_role("quick-note")
         win.set_decorated(False)
         win.set_default_size(440, 600)
@@ -518,7 +542,7 @@ class Mote(Gtk.Application):
         # program name); the title tells them apart in compositor rules.
         notes = Gtk.Window(title=NOTES_TITLE)
         self.add_window(notes)
-        notes.set_wmclass("mote", "mote")
+        notes.set_wmclass("agentum-notes", "agentum-notes")
         notes.set_role("notes")
         notes.set_default_size(1000, 680)
         notes.connect("delete-event", lambda *_: (self.hide_notes(), True)[1])
@@ -545,7 +569,7 @@ class Mote(Gtk.Application):
         settings.set_enable_back_forward_navigation_gestures(False)
         view.connect("decide-policy", self._on_policy)
         view.connect("context-menu", self._on_context_menu)
-        tag = f"mote[{pane.kind}]:"
+        tag = f"agentum-notes[{pane.kind}]:"
         print(tag, "loading", page, page.exists(), flush=True)
         view.connect("load-changed", lambda v, event: print(tag, "load", event, v.get_uri(), flush=True))
         view.connect("load-failed", lambda v, event, uri, error: print(tag, "load failed", event, uri, error, file=sys.stderr, flush=True))
@@ -701,11 +725,11 @@ class Mote(Gtk.Application):
             value = result.get_js_value() if hasattr(result, "get_js_value") else result
             msg = json.loads(value.to_string())
         except Exception as error:  # noqa: BLE001
-            print("mote: bad message", error, file=sys.stderr)
+            print("agentum-notes: bad message", error, file=sys.stderr)
             return
         mid, cmd, args = msg.get("id"), msg.get("cmd"), msg.get("args") or {}
         if DEBUG:
-            print(f"mote[{pane.kind}]: js", cmd, flush=True)
+            print(f"agentum-notes[{pane.kind}]: js", cmd, flush=True)
         if cmd == "hubFetch":
             if mid is not None:
                 threading.Thread(target=self._fetch, args=(pane, mid, args), daemon=True).start()
@@ -740,7 +764,7 @@ class Mote(Gtk.Application):
                 "notesDir": str(NOTES_DIR),
                 "loginEnabled": login_enabled(),
                 "appearance": state.get("appearance")
-                or os.environ.get("MOTE_APPEARANCE")
+                or os.environ.get("AGENTUM_NOTES_APPEARANCE")
                 or os.environ.get("FLOATNOTE_APPEARANCE")
                 or "system",
                 "darkColors": wrayth_palette(),
@@ -831,14 +855,15 @@ class Mote(Gtk.Application):
             set_login(False)
             return True
         if cmd == "log":
-            print(f"mote[{pane.kind}][js]:", args.get("msg"), file=sys.stderr)
+            print(f"agentum-notes[{pane.kind}][js]:", args.get("msg"), file=sys.stderr)
             return True
         raise ValueError(f"unknown command {cmd!r}")
 
 
 def main() -> int:
-    GLib.set_prgname("mote")
-    app = Mote()
+    GLib.set_prgname("agentum-notes")
+    migrate_old_files()
+    app = NotesApp()
     for sig in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, app.quit_soon)
     return app.run(sys.argv)
