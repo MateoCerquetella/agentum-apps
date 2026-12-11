@@ -7,6 +7,9 @@
 #
 # `sh -s notes` installs Agentum Notes (it was Mote; `sh -s mote` still works and installs it too).
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
+# Agentum Notes also updates itself: an hourly job (a LaunchAgent on a Mac, a systemd timer on Linux)
+# runs `sh -s notes --update`, which only does something when there's a newer release, installs it
+# without opening or closing anything, and the app restarts into it once none of its windows is open.
 # Each change on main publishes a release per app (<app>-<build>); this takes the newest, checks every
 # file against its SHA256SUMS, installs it and starts it. Nothing needs sudo.
 # It doesn't use GitHub's API (60 calls an hour without a login): tags come from git's HTTP endpoint and
@@ -19,6 +22,8 @@ die() { printf 'Agentum apps install: %s\n' "$*" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || die "needs curl"
 
 app=${1:-}
+update=
+[ "${2:-}" = --update ] && update=1
 if [ "$app" = mote ]; then
     say "Mote is now Agentum Notes: installing that (sh -s notes)."
     app=notes
@@ -58,7 +63,24 @@ for build in $(tr -d '\000' <"$tmp/refs" | grep -o "refs/tags/$app-[0-9][0-9]*" 
     fi
 done
 [ -n "$tag" ] || die "no $app release yet"
-say "$name: $tag"
+if [ -n "$update" ]; then
+    [ "$app" = notes ] || die "--update is for Agentum Notes (sh -s notes --update)"
+    installed=
+    case "$(uname -s)" in
+    Darwin)
+        for d in /Applications "$HOME/Applications"; do
+            [ -d "$d/$name.app" ] && { installed="$d/$name.app/Contents/Resources/release"; break; }
+        done
+        ;;
+    *) [ -d "$HOME/.local/share/agentum-notes" ] && installed="$HOME/.local/share/agentum-notes/release" ;;
+    esac
+    # Removed by hand: leave it removed. Already the newest: nothing to say (this runs every hour).
+    [ -n "$installed" ] || exit 0
+    [ "$(cat "$installed" 2>/dev/null)" = "$tag" ] && exit 0
+    say "$(date '+%Y-%m-%d %H:%M') updating $name to $tag"
+else
+    say "$name: $tag"
+fi
 
 fetch() {
     get -o "$tmp/$1" "https://github.com/$REPO/releases/download/$tag/$1" || die "couldn't download $1 from $tag"
@@ -96,12 +118,15 @@ Darwin)
         done
         pkill -f "Floatnote.app/Contents/MacOS/Floatnote" 2>/dev/null || true
         pkill -f "Agentum Floatnote.app/Contents/MacOS" 2>/dev/null || true
-        # Then the running Agentum Notes, if this is an update.
-        if pgrep -f "$name.app/Contents/MacOS/AgentumNotes" >/dev/null 2>&1; then
-            osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
+        # Then the running Agentum Notes, if this is a reinstall. The background update leaves it
+        # running: it restarts itself into the new copy once no window is open.
+        if [ -z "$update" ]; then
+            if pgrep -f "$name.app/Contents/MacOS/AgentumNotes" >/dev/null 2>&1; then
+                osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
+            fi
+            launchctl bootout "gui/$uid/dev.agentum.notes" 2>/dev/null || true
+            pkill -f "$name.app/Contents/MacOS/AgentumNotes" 2>/dev/null || true
         fi
-        launchctl bootout "gui/$uid/dev.agentum.notes" 2>/dev/null || true
-        pkill -f "$name.app/Contents/MacOS/AgentumNotes" 2>/dev/null || true
     else
         osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
     fi
@@ -110,8 +135,11 @@ Darwin)
     hdiutil attach -nobrowse -quiet -mountpoint "$mnt" "$tmp/$mac_file" || die "couldn't open the disk image"
     dest=/Applications
     [ -w "$dest" ] || { dest=$HOME/Applications; mkdir -p "$dest"; }
+    # Copy next to it, then swap, so a running copy never sees a half-copied app.
+    rm -rf "$dest/.$name.app.new"
+    cp -R "$mnt/$name.app" "$dest/.$name.app.new" || { hdiutil detach -quiet "$mnt"; die "couldn't copy the app to $dest"; }
     rm -rf "$dest/$name.app"
-    cp -R "$mnt/$name.app" "$dest/" || { hdiutil detach -quiet "$mnt"; die "couldn't copy the app to $dest"; }
+    mv "$dest/.$name.app.new" "$dest/$name.app"
     hdiutil detach -quiet "$mnt" || true
     # Builds that aren't notarized: without this, macOS blocks the first launch.
     xattr -dr com.apple.quarantine "$dest/$name.app" 2>/dev/null || true
@@ -137,6 +165,35 @@ Darwin)
 </dict>
 </plist>
 EOF
+        # The updater: every hour, `sh -s notes --update` (it does nothing when this is the newest).
+        updater="$HOME/Library/LaunchAgents/dev.agentum.notes.update.plist"
+        cat >"$updater" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.agentum.notes.update</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s notes --update</string>
+    </array>
+    <key>StartInterval</key><integer>3600</integer>
+    <key>RunAtLoad</key><false/>
+    <key>ProcessType</key><string>Background</string>
+    <key>StandardOutPath</key><string>$HOME/Library/Logs/Agentum Notes update.log</string>
+    <key>StandardErrorPath</key><string>$HOME/Library/Logs/Agentum Notes update.log</string>
+</dict>
+</plist>
+EOF
+        if [ -n "$update" ]; then
+            # This is the updater's own run: it's loaded already, and the app restarts by itself.
+            say "$name $tag is installed; it switches to it once no window is open."
+            exit 0
+        fi
+        launchctl bootout "gui/$uid/dev.agentum.notes.update" 2>/dev/null || true
+        launchctl bootstrap "gui/$uid" "$updater" || true
         launchctl bootstrap "gui/$uid" "$plist"
         # Bootstrapping starts it hidden. Once it's up, opening the app reopens it, which shows the
         # Notes window (opening any earlier could start a second copy).
@@ -176,7 +233,42 @@ Linux)
         pkill -f "$bindir/agentum-floatnote.AppImage" >/dev/null 2>&1 || true
         rm -f "$bindir/agentum-floatnote" "$bindir/agentum-floatnote.AppImage" "$bindir/agentum-floatnote-toggle" \
             "$apps/agentum-floatnote.desktop" "$HOME/.config/autostart/Agentum Floatnote.desktop"
-        sh "$tmp/AgentumNotes/linux/install.sh" || die "couldn't install $name"
+        AGENTUM_NOTES_UPDATE=$update sh "$tmp/AgentumNotes/linux/install.sh" || die "couldn't install $name"
+        if [ -n "$has_systemd" ]; then
+            # The updater: every hour, `sh -s notes --update` (it does nothing when this is the newest).
+            units=$HOME/.config/systemd/user
+            mkdir -p "$units"
+            cat >"$units/agentum-notes-update.service" <<EOF
+[Unit]
+Description=Update Agentum Notes to its newest release
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s notes --update'
+EOF
+            cat >"$units/agentum-notes-update.timer" <<EOF
+[Unit]
+Description=Check for a new Agentum Notes every hour
+
+[Timer]
+OnActiveSec=15min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+            systemctl --user daemon-reload >/dev/null 2>&1 || true
+            if [ -n "$update" ]; then
+                systemctl --user enable agentum-notes-update.timer >/dev/null 2>&1 || true
+            else
+                systemctl --user enable --now agentum-notes-update.timer >/dev/null 2>&1 || true
+            fi
+        fi
+        if [ -n "$update" ]; then
+            say "$name $tag is installed; it switches to it once no window is open."
+            exit 0
+        fi
         if [ -n "$has_systemd" ]; then
             systemctl --user start agentum-notes.service >/dev/null 2>&1 || true
             # Wait for it to be up, so the Notes window opens in it rather than in a second copy.

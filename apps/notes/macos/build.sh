@@ -40,5 +40,12 @@ else
     swiftc "${flags[@]}" -target "${arch}-apple-macos13.0" "${sources[@]}" -o "$BIN"
 fi
 
+# CI writes ../release (notes-<build>): the updater compares it, and the app restarts into a new one.
+if [[ -f "$ROOT/../release" ]]; then
+    cp "$ROOT/../release" "$APP/Contents/Resources/release"
+    build="$(sed 's/^notes-//' "$ROOT/../release")"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$APP/Contents/Info.plist"
+fi
+
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1
 echo "built $APP"

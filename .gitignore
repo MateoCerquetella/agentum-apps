@@ -8,3 +8,4 @@ node_modules/
 /apps/floatnote/dist/
 /apps/floatnote/gen/
 /apps/floatnote/target/
+/apps/notes/release

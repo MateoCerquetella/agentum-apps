@@ -41,6 +41,9 @@ jobs:
           bun-version: 1.4.5
       - name: Build the shared editor
         run: apps/notes/build.sh
+      - name: Stamp the release
+        # The tag the publish job gives this run; the updater and the app compare it.
+        run: echo "notes-${{ github.run_number }}" > apps/notes/release
       - name: Build and test the macOS app
         if: runner.os == 'macOS'
         run: |
@@ -62,6 +65,7 @@ jobs:
           cp -R apps/notes/linux out/AgentumNotes/linux
           cp -R apps/notes/web out/AgentumNotes/web
           cp -R apps/notes/icon out/AgentumNotes/icon
+          cp apps/notes/release out/AgentumNotes/release
           tar -czf out/Agentum-Notes-linux-x86_64.tar.gz -C out AgentumNotes
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
