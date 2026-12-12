@@ -93,6 +93,11 @@ async fn apply(app: &AppHandle, hub: &Hub, changes: &[SyncNote], j: &mut Journal
     let mut ids = Vec::new();
     let mut conflicts = 0;
     for change in changes {
+        // This device already holds this revision, usually the echo of its own save. Comparing
+        // it against newer typing would split a conflict copy.
+        if j.notes.get(&change.id).is_some_and(|s| s.rev >= change.rev && s.deleted == change.deleted) {
+            continue;
+        }
         if change.deleted {
             let local = floatnote_core::read_in(&d, &change.id).ok();
             if let Some(note) = &local {
