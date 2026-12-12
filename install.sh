@@ -3,7 +3,6 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s notes
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s floatnote
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s eardrop
 #
 # `sh -s notes` installs Agentum Notes (it was Mote; `sh -s mote` still works and installs it too).
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
@@ -40,11 +39,12 @@ floatnote)
     start_args=--hidden toggle=agentum-floatnote-toggle category=Office
     ;;
 eardrop)
-    name="Eardrop" mac_file=Eardrop-macos-universal.dmg
-    linux_file=Eardrop-linux-x86_64.AppImage bin=eardrop scheme=eardrop
-    start_args='' toggle='' category=AudioVideo
+    # The Eardrop app is gone: meetings live in Agentum, recorded by a small recorder.
+    say "Eardrop isn't an app anymore. Meetings live in Agentum, recorded by a small recorder that comes"
+    say "with it: Agentum → Settings → Integrations → Meetings recorder has the commands to install it."
+    exit 0
     ;;
-*) die "which app? sh -s notes, sh -s floatnote, or sh -s eardrop" ;;
+*) die "which app? sh -s notes, or sh -s floatnote" ;;
 esac
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentum-apps.XXXXXX")
@@ -210,7 +210,6 @@ EOF
     open "$dest/$name.app"
     say "$name is installed in $dest and running."
     [ "$app" = floatnote ] && say "Press Cmd+Shift+' in any app."
-    [ "$app" = eardrop ] && say "The first time, allow the microphone and screen and system audio recording when macOS asks."
     ;;
 Linux)
     if [ "$app" = notes ]; then
