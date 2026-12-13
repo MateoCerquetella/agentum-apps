@@ -27,6 +27,13 @@ about a second, offline edits queue, and a note changed on both sides keeps the
 older draft as its own `… conflict …` note. Without a hub, point Syncthing at
 the same folder.
 
+Notes can be locked with the notes password, as in Apple Notes (the padlock in
+the editor's toolbar). The note is encrypted in its `.md` file, and only the
+title stays readable. On a Mac with Touch ID, the app keeps the password in the
+Keychain and opens locked notes with a fingerprint (the bridge's `biometry`,
+`secretGet`, `secretSet` and `secretClear` commands). On Linux and in Agentum,
+it asks for the password. Agentum's docs/FLOATNOTE.md has the details.
+
 ## Install
 
 ```sh

@@ -28,7 +28,7 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf "$(dirname "$ICONSET")"
 
 sources=("$ROOT/Sources/Main.swift")
-flags=(-O -swift-version 5 -framework Cocoa -framework WebKit -framework Carbon -framework Security)
+flags=(-O -swift-version 5 -framework Cocoa -framework WebKit -framework Carbon -framework Security -framework LocalAuthentication)
 
 if [[ "${AGENTUM_NOTES_UNIVERSAL:-0}" == "1" ]]; then
     swiftc "${flags[@]}" -target x86_64-apple-macos13.0 "${sources[@]}" -o "$BIN-x86_64"

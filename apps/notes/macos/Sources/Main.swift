@@ -9,6 +9,7 @@ import WebKit
 import Carbon
 import CryptoKit
 import Security
+import LocalAuthentication
 
 // MARK: - Paths
 
@@ -590,11 +591,91 @@ enum CommandDispatch {
             return try conflictNote(id, md)
         case "hash":
             return sha256(args["md"] as? String ?? "")
+        // Locked notes (the shared editor's lock.js): Touch ID for the notes password.
+        case "biometry":
+            return NotesSecret.status()
+        case "secretSet":
+            guard let password = args["password"] as? String, !password.isEmpty else { throw FloatnoteError("missing password") }
+            try NotesSecret.set(password)
+            return true
+        case "secretClear":
+            NotesSecret.clear()
+            return true
         case "log":
             if let msg = args["msg"] { NSLog("agentum-notes[js]: \(msg)") }
             return true
         default:
             throw FloatnoteError("unknown command \(cmd)")
+        }
+    }
+}
+
+/// The notes password for locked notes, behind Touch ID. It's kept in the login Keychain; Touch ID
+/// is asked for before it's handed back to the page. Reads never show a Keychain prompt: after an
+/// update (a new signature) the read fails instead, the page asks for the password once, and
+/// saves it again.
+enum NotesSecret {
+    static let service = "dev.agentum.notes.lock"
+    static let account = "notes-password"
+
+    static var base: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func biometryAvailable() -> Bool {
+        var error: NSError?
+        return LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+    }
+
+    /// Whether a password is saved (attributes only: no prompt).
+    static func stored() -> Bool {
+        var query = base
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func status() -> [String: Any] {
+        let available = biometryAvailable()
+        return ["available": available, "stored": available && stored()]
+    }
+
+    static func set(_ password: String) throws {
+        clear()
+        var item = base
+        item[kSecValueData as String] = Data(password.utf8)
+        item[kSecAttrLabel as String] = "Agentum Notes locked notes"
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw FloatnoteError("couldn't save the password for Touch ID (\(status))") }
+    }
+
+    static func clear() {
+        SecItemDelete(base as CFDictionary)
+    }
+
+    static func get(reason: String, completion: @escaping (Bool, Any) -> Void) {
+        let context = LAContext()
+        // The page has its own password field: no "Enter Password" button here.
+        context.localizedFallbackTitle = ""
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, error in
+            guard ok else {
+                completion(false, error?.localizedDescription ?? "Touch ID didn't work.")
+                return
+            }
+            var query = base
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+            var found: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &found)
+            guard status == errSecSuccess, let data = found as? Data, let password = String(data: data, encoding: .utf8) else {
+                completion(false, "Type the password once to use Touch ID again.")
+                return
+            }
+            completion(true, password)
         }
     }
 }
@@ -626,6 +707,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         let surface = self.surface
         if cmd == "hubFetch", let id, let app = self.app {
             app.hubFetch(args) { ok, out in
+                DispatchQueue.main.async { app.resolve(id, ok: ok, out: out, to: surface) }
+            }
+            return
+        }
+        if cmd == "secretGet", let id, let app = self.app {
+            let reason = (args["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "open your locked notes"
+            NotesSecret.get(reason: reason) { ok, out in
                 DispatchQueue.main.async { app.resolve(id, ok: ok, out: out, to: surface) }
             }
             return
