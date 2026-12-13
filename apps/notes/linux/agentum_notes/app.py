@@ -890,6 +890,9 @@ class NotesApp(Gtk.Application):
         if cmd == "disableAutostart":
             set_login(False)
             return True
+        if cmd == "look":
+            # The page paints Agentum's look itself; the window behind it is transparent here.
+            return True
         if cmd == "log":
             print(f"agentum-notes[{pane.kind}][js]:", args.get("msg"), file=sys.stderr)
             return True

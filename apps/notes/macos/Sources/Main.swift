@@ -601,6 +601,14 @@ enum CommandDispatch {
         case "secretClear":
             NotesSecret.clear()
             return true
+        case "look":
+            // The page's background in Agentum's look, for the window behind it.
+            guard let ground = args["ground"] as? String,
+                  ground.range(of: #"^#[0-9A-Fa-f]{6}$"#, options: .regularExpression) != nil else {
+                throw FloatnoteError("look needs a #rrggbb ground")
+            }
+            app?.setGround(ground)
+            return true
         case "log":
             if let msg = args["msg"] { NSLog("agentum-notes[js]: \(msg)") }
             return true
@@ -768,7 +776,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var appearancePref: AppearancePreference = .system
     var containerView: NSView!
     var appearanceMenu: NSMenu?
-    var cardColor = NSColor(srgbRed: 11.0 / 255.0, green: 13.0 / 255.0, blue: 16.0 / 255.0, alpha: 1)
+    var cardColor = NSColor(srgbRed: 35.0 / 255.0, green: 38.0 / 255.0, blue: 56.0 / 255.0, alpha: 1)
+    /// The page's background in Agentum's look (the `look` command), kept across starts.
+    var lookGround: String? = UserDefaults.standard.string(forKey: "agentumLookGround")
     var applyingAppearance = false
     let runningRelease = installedRelease()
     var updateTimer: Timer?
@@ -1039,7 +1049,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let dark = isDarkAppearance()
         var palette = dark ? circuitDarkPalette : circuitLightPalette
         if dark { wraythOverrides(&palette) }
+        // Agentum's look: the colour the page said it paints ("look"); Glance's until it has.
+        palette["ground"] = lookGround ?? (dark ? "#232638" : "#F4F5FA")
         return palette
+    }
+
+    /// The page's background (Agentum's look), kept for the next start.
+    func setGround(_ hex: String) {
+        guard hex != lookGround else { return }
+        lookGround = hex
+        UserDefaults.standard.set(hex, forKey: "agentumLookGround")
+        applyCardColor()
     }
 
     func applyAppearance() {
@@ -1053,7 +1073,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
         }
 
-        cardColor = nsColor(selectedPalette()["ground"] ?? "#0B0D10")
+        applyCardColor()
+        updateAppearanceMenu()
+
+        let preferences: [String: Any] = ["appearance": appearancePref.rawValue, "state": loadState()]
+        for surface in Surface.allCases where isReady(surface) {
+            emit("preferences", preferences, to: surface)
+        }
+    }
+
+    func applyCardColor() {
+        cardColor = nsColor(selectedPalette()["ground"] ?? "#232638")
         containerView?.layer?.backgroundColor = cardColor.cgColor
         if panel != nil {
             let opaque = ProcessInfo.processInfo.environment["FLOATNOTE_OPAQUE"] == "1"
@@ -1063,12 +1093,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         webView?.underPageBackgroundColor = cardColor
         notesWindow?.backgroundColor = cardColor
         notesWebView?.underPageBackgroundColor = cardColor
-        updateAppearanceMenu()
-
-        let preferences: [String: Any] = ["appearance": appearancePref.rawValue, "state": loadState()]
-        for surface in Surface.allCases where isReady(surface) {
-            emit("preferences", preferences, to: surface)
-        }
     }
 
     func setAppearance(_ pref: AppearancePreference) {
