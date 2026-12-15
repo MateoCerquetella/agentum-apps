@@ -22,6 +22,9 @@ and the same hub sync.
   window only hides it.
 
 Notes sync through Agentum's device API when `device.json` has a `hub` object.
+To connect, copy the connection code from Agentum (**Plugins → Agentum Notes**),
+press **Sync** in Agentum Notes and paste it in **Connect to Agentum**: the app
+checks it against the hub, saves `device.json` (with the hub's CA) and restarts.
 The Markdown files stay the working copy; an edit reaches the other computer in
 about a second, offline edits queue, and a note changed on both sides keeps the
 older draft as its own `… conflict …` note. The **Sync** button at the top of
