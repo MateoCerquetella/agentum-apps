@@ -24,8 +24,9 @@ and the same hub sync.
 Notes sync through Agentum's device API when `device.json` has a `hub` object.
 The Markdown files stay the working copy; an edit reaches the other computer in
 about a second, offline edits queue, and a note changed on both sides keeps the
-older draft as its own `… conflict …` note. Without a hub, point Syncthing at
-the same folder.
+older draft as its own `… conflict …` note. The **Sync** button at the top of
+the Notes list syncs now (every note both ways, and Agentum's theme) and says
+why when it can't. Without a hub, point Syncthing at the same folder.
 
 Notes can be locked with the notes password, as in Apple Notes (the padlock in
 the editor's toolbar). The note is encrypted in its `.md` file, and only the
