@@ -296,6 +296,9 @@ impl eframe::App for App {
                     // eframe shows the window once its first frame is painted, which would undo
                     // a hide now (starting hidden at login): hide on the next frame.
                     ctx.request_repaint();
+                } else if self.frames == 2 {
+                    self.hide_sent = true;
+                    crate::platform::hide_at_launch(&ctx, &self.shared);
                 } else {
                     self.hide_sent = true;
                     crate::platform::hide_now(&ctx, &self.shared);

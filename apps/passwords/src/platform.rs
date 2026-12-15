@@ -41,6 +41,21 @@ pub fn hide_now(ctx: &egui::Context, shared: &Arc<Shared>) {
     }
 }
 
+/// Starting hidden (at login). A Mac takes the window off the screen rather than hiding the app:
+/// winit asks macOS to bring a launching app forward, and when that lands after a hide it un-hides
+/// the app again, popup and all. Bringing the app forward doesn't put back a window that's off.
+pub fn hide_at_launch(ctx: &egui::Context, shared: &Arc<Shared>) {
+    #[cfg(target_os = "macos")]
+    {
+        shared
+            .visible
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+    #[cfg(not(target_os = "macos"))]
+    hide_now(ctx, shared);
+}
+
 /// Brings an open popup to the front (the hotkey pressed while another window has the focus).
 #[cfg(not(target_os = "macos"))]
 pub fn focus(shared: &Shared) {
