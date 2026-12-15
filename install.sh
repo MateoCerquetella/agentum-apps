@@ -2,10 +2,13 @@
 # Install or update one of Agentum's companion apps on this Mac or Linux machine, from its newest build:
 #
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s notes
+#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s passwords
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s floatnote
 #
 # `sh -s notes` installs Agentum Notes (it was Mote; `sh -s mote` still works and installs it too).
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
+# Agentum Passwords (your KeePass vault in a popup) updates itself the same way, and keeps running
+# the old copy (with the vault unlocked) until it's next started.
 # Agentum Notes also updates itself: an hourly job (a LaunchAgent on a Mac, a systemd timer on Linux)
 # runs `sh -s notes --update`, which only does something when there's a newer release, installs it
 # without opening or closing anything, and the app restarts into it once none of its windows is open.
@@ -33,6 +36,11 @@ notes)
     linux_file=Agentum-Notes-linux-x86_64.tar.gz bin=agentum-notes scheme=''
     start_args=--hidden toggle=agentum-notes-toggle category=Utility
     ;;
+passwords)
+    name="Agentum Passwords" mac_file=Agentum-Passwords-macos-universal.dmg
+    linux_file=Agentum-Passwords-linux-x86_64.tar.gz bin=agentum-passwords scheme=''
+    start_args=--hidden toggle='' category=Utility
+    ;;
 floatnote)
     name="Agentum Floatnote" mac_file=Agentum-Floatnote-macos-universal.dmg
     linux_file=Agentum-Floatnote-linux-x86_64.AppImage bin=agentum-floatnote scheme=agentum-floatnote
@@ -44,7 +52,7 @@ eardrop)
     say "with it: Agentum → Settings → Integrations → Meetings recorder has the commands to install it."
     exit 0
     ;;
-*) die "which app? sh -s notes, or sh -s floatnote" ;;
+*) die "which app? sh -s notes, sh -s passwords, or sh -s floatnote" ;;
 esac
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentum-apps.XXXXXX")
@@ -64,7 +72,7 @@ for build in $(tr -d '\000' <"$tmp/refs" | grep -o "refs/tags/$app-[0-9][0-9]*" 
 done
 [ -n "$tag" ] || die "no $app release yet"
 if [ -n "$update" ]; then
-    [ "$app" = notes ] || die "--update is for Agentum Notes (sh -s notes --update)"
+    case "$app" in notes | passwords) ;; *) die "--update is for Agentum Notes and Agentum Passwords" ;; esac
     installed=
     case "$(uname -s)" in
     Darwin)
@@ -72,7 +80,7 @@ if [ -n "$update" ]; then
             [ -d "$d/$name.app" ] && { installed="$d/$name.app/Contents/Resources/release"; break; }
         done
         ;;
-    *) [ -d "$HOME/.local/share/agentum-notes" ] && installed="$HOME/.local/share/agentum-notes/release" ;;
+    *) [ -d "$HOME/.local/share/$bin" ] && installed="$HOME/.local/share/$bin/release" ;;
     esac
     # Removed by hand: leave it removed. Already the newest: nothing to say (this runs every hour).
     [ -n "$installed" ] || exit 0
@@ -91,6 +99,84 @@ verify() {
         (cd "$tmp" && printf '%s\n' "$line" | sha256sum -c - >/dev/null) || die "$1 doesn't match its checksum"
     else
         (cd "$tmp" && printf '%s\n' "$line" | shasum -a 256 -c - >/dev/null) || die "$1 doesn't match its checksum"
+    fi
+}
+
+# The login item that starts an app hidden (macOS).
+mac_agent() {
+    label=$1 exe=$2
+    mkdir -p "$HOME/Library/LaunchAgents"
+    cat >"$HOME/Library/LaunchAgents/$label.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$label</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$exe</string>
+        <string>$start_args</string>
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><false/>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
+    <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+EOF
+}
+# The hourly `sh -s <app> --update` (it does nothing when this is the newest), for Agentum Passwords.
+mac_updater() {
+    cat >"$HOME/Library/LaunchAgents/dev.agentum.$app.update.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>dev.agentum.$app.update</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s $app --update</string>
+    </array>
+    <key>StartInterval</key><integer>3600</integer>
+    <key>RunAtLoad</key><false/>
+    <key>ProcessType</key><string>Background</string>
+    <key>StandardOutPath</key><string>$HOME/Library/Logs/$name update.log</string>
+    <key>StandardErrorPath</key><string>$HOME/Library/Logs/$name update.log</string>
+</dict>
+</plist>
+EOF
+}
+linux_updater() {
+    systemctl --user show-environment >/dev/null 2>&1 || return 0
+    units=$HOME/.config/systemd/user
+    mkdir -p "$units"
+    cat >"$units/$bin-update.service" <<EOF
+[Unit]
+Description=Update $name to its newest release
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sh -s $app --update'
+EOF
+    cat >"$units/$bin-update.timer" <<EOF
+[Unit]
+Description=Check for a new $name every hour
+
+[Timer]
+OnActiveSec=15min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    if [ -n "$update" ]; then
+        systemctl --user enable "$bin-update.timer" >/dev/null 2>&1 || true
+    else
+        systemctl --user enable --now "$bin-update.timer" >/dev/null 2>&1 || true
     fi
 }
 
@@ -126,6 +212,15 @@ Darwin)
             fi
             launchctl bootout "gui/$uid/dev.agentum.notes" 2>/dev/null || true
             pkill -f "$name.app/Contents/MacOS/AgentumNotes" 2>/dev/null || true
+        fi
+    elif [ "$app" = passwords ]; then
+        # An update leaves the running copy (and the unlocked vault) alone; it moves to the new one
+        # when it's next started (at login).
+        if [ -z "$update" ]; then
+            launchctl bootout "gui/$uid/dev.agentum.passwords" 2>/dev/null || true
+            for d in /Applications "$HOME/Applications"; do
+                "$d/$name.app/Contents/MacOS/$bin" --quit >/dev/null 2>&1 || true
+            done
         fi
     else
         osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
@@ -205,6 +300,19 @@ EOF
         sleep 1
         open "$dest/$name.app"
         say "$name is installed in $dest. The Notes window is open; Cmd+Shift+' is the quick note."
+        exit 0
+    fi
+    if [ "$app" = passwords ]; then
+        mac_agent dev.agentum.passwords "$dest/$name.app/Contents/MacOS/$bin"
+        mac_updater
+        if [ -n "$update" ]; then
+            say "$name $tag is installed; it starts on it at the next login."
+            exit 0
+        fi
+        launchctl bootout "gui/$uid/dev.agentum.passwords.update" 2>/dev/null || true
+        launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/dev.agentum.passwords.update.plist" || true
+        launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/dev.agentum.passwords.plist"
+        say "$name is installed in $dest and running. Cmd+Shift+; opens it."
         exit 0
     fi
     open "$dest/$name.app"
@@ -289,6 +397,27 @@ EOF
             say "For the quick note, bind $bindir/$toggle to Ctrl+Shift+' in your desktop's shortcuts."
         fi
         case ":$PATH:" in *":$bindir:"*) ;; *) say "Add $bindir to your PATH to run $bin from a terminal." ;; esac
+        exit 0
+    fi
+    if [ "$app" = passwords ]; then
+        [ "$(uname -m)" = x86_64 ] || die "built for x86_64 Linux only so far (this is $(uname -m))"
+        say "Downloading $name for Linux..."
+        fetch "$linux_file"
+        verify "$linux_file"
+        tar -xzf "$tmp/$linux_file" -C "$tmp" || die "couldn't unpack $linux_file"
+        AGENTUM_PASSWORDS_UPDATE=$update sh "$tmp/AgentumPasswords/linux/install.sh" >/dev/null || die "couldn't install $name"
+        linux_updater
+        if [ -n "$update" ]; then
+            say "$name $tag is installed; the running copy moves to it when it's next started."
+            exit 0
+        fi
+        bindir=$HOME/.local/bin
+        say "$name is installed. $bindir/$bin opens and closes it: bind that to a key."
+        if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+            say "For Hyprland, add:"
+            say "  hl.bind(\"CTRL + SHIFT + semicolon\", hl.dsp.exec_cmd(\"$bindir/$bin\"))"
+            say "  hl.window_rule({ match = { class = \"^agentum-passwords\$\" }, float = true, center = true, pin = true })"
+        fi
         exit 0
     fi
     [ "$(uname -m)" = x86_64 ] || die "built for x86_64 Linux only so far (this is $(uname -m))"
