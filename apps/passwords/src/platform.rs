@@ -106,6 +106,32 @@ pub mod mac {
         shared.repaint_until_drawn();
     }
 
+    /// Opening the app from Spotlight, Finder or Launchpad while it's hidden un-hides it without
+    /// the shortcut: show the popup properly then too (fresh, drawn, Esc and clicking away close
+    /// it), not the empty frame it painted before hiding.
+    pub fn watch_unhide(shared: Arc<Shared>) {
+        use block2::RcBlock;
+        use objc2_app_kit::NSApplicationDidUnhideNotification;
+        use objc2_foundation::{NSNotification, NSNotificationCenter};
+        use std::ptr::NonNull;
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            if !shared.visible.load(Ordering::SeqCst) {
+                show(&shared);
+            }
+        });
+        let name = unsafe { NSApplicationDidUnhideNotification };
+        let token = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(name),
+                None,
+                None,
+                &block,
+            )
+        };
+        // Observed for the life of the app.
+        std::mem::forget(token);
+    }
+
     /// Back in front after Touch ID's prompt took the focus.
     pub fn activate() {
         if let Some(app) = app() {

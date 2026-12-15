@@ -247,6 +247,7 @@ fn run(shared: Arc<Shared>, _rx: std::sync::mpsc::Receiver<Cmd>, show: bool) {
         Some(ctx),
         Box::new(move |cc| {
             platform::mac::register_hotkey(me.clone());
+            platform::mac::watch_unhide(me.clone());
             let (theme, mode) = look::current();
             look::apply(&cc.egui_ctx, &theme, &mode);
             if start_hidden {

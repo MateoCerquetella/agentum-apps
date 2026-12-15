@@ -332,6 +332,15 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::same(0)),
             )
             .show(ui, |ui| {
+                // No title bar: drag the popup by any spot that isn't a field.
+                let bg = ui.interact(
+                    ui.max_rect(),
+                    egui::Id::unique("move-window"),
+                    Sense::drag(),
+                );
+                if bg.drag_started_by(egui::PointerButton::Primary) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
                 if !unlocked {
                     self.locked(ui, &p);
                 } else {
