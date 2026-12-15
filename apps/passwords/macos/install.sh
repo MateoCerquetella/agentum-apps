@@ -1,5 +1,5 @@
 #!/bin/bash
-# From a checkout: build, copy to ~/Applications and start at login (hidden, on Cmd+Shift+;).
+# From a checkout: build, copy to ~/Applications and start at login (hidden, on Cmd+Shift+\).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 "$ROOT/build.sh"
@@ -31,4 +31,4 @@ PLIST
 uid=$(id -u)
 launchctl bootout "gui/$uid/dev.agentum.passwords" 2>/dev/null || true
 launchctl bootstrap "gui/$uid" "$plist"
-echo "installed $dest/Agentum Passwords.app; Cmd+Shift+; opens it"
+echo "installed $dest/Agentum Passwords.app; Cmd+Shift+\\ opens it"

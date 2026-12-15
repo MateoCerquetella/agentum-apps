@@ -31,8 +31,8 @@ pub struct Config {
     /// Clear a copied password from the clipboard after this many seconds (default 30).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clear_clipboard_seconds: Option<u64>,
-    /// macOS: the global shortcut (default "Cmd+Shift+;"). On Linux, bind `agentum-passwords` in
-    /// your compositor instead.
+    /// macOS: the global shortcut (default `Cmd+Shift+\`; Agentum Notes has `Cmd+Shift+'`).
+    /// On Linux, bind `agentum-passwords` in your compositor instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
     /// macOS: unlock with Touch ID (default on). The master password goes in your login Keychain
@@ -199,6 +199,7 @@ pub struct Shared {
     clip_secret: Mutex<Option<(Zeroizing<String>, Instant)>>,
     prompting: AtomicBool,
     merging: AtomicBool,
+    drawn: AtomicBool,
 }
 
 fn now_secs() -> u64 {
@@ -231,6 +232,7 @@ impl Shared {
             clip_secret: Mutex::new(None),
             prompting: AtomicBool::new(false),
             merging: AtomicBool::new(false),
+            drawn: AtomicBool::new(false),
         })
     }
 
@@ -325,6 +327,30 @@ impl Shared {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn focused(&self) -> bool {
         self.focused.load(Ordering::SeqCst)
+    }
+
+    /// The popup painted a frame with its contents.
+    pub fn mark_drawn(&self) {
+        self.drawn.store(true, Ordering::SeqCst);
+    }
+
+    /// Keeps asking for a frame until one is painted (at most 2 s). A Mac un-hiding the app
+    /// tells the window it's visible again a moment later, and eframe doesn't repaint on that:
+    /// a repaint asked for before it only runs the app's logic, and the window kept the empty
+    /// frame it painted before hiding.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn repaint_until_drawn(self: &Arc<Self>) {
+        self.drawn.store(false, Ordering::SeqCst);
+        let me = self.clone();
+        std::thread::spawn(move || {
+            for _ in 0..125 {
+                if me.drawn.load(Ordering::SeqCst) {
+                    return;
+                }
+                me.repaint();
+                std::thread::sleep(Duration::from_millis(16));
+            }
+        });
     }
 
     /// Touch ID's prompt is up (it takes the focus; the popup stays open meanwhile).

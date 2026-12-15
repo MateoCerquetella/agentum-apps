@@ -41,6 +41,8 @@ pub struct App {
     opened: Instant,
     closing: bool,
     hide_sent: bool,
+    /// Frames painted since the window was made (eframe shows it after the first).
+    frames: u64,
     /// macOS: Touch ID can open the vault, and whether this show already asked.
     touch_ready: bool,
     touch_tried: bool,
@@ -65,6 +67,7 @@ impl App {
             opened: Instant::now(),
             closing: false,
             hide_sent: false,
+            frames: 0,
             touch_ready: false,
             touch_tried: false,
         };
@@ -282,17 +285,28 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.frames += 1;
         if self.closing {
             let bg = Self::palette(&ctx).bg;
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(bg))
                 .show(ui, |_| {});
             if !self.hide_sent {
-                self.hide_sent = true;
-                crate::platform::hide_now(&ctx, &self.shared);
+                if self.frames == 1 {
+                    // eframe shows the window once its first frame is painted, which would undo
+                    // a hide now (starting hidden at login): hide on the next frame.
+                    ctx.request_repaint();
+                } else if self.frames == 2 {
+                    self.hide_sent = true;
+                    crate::platform::hide_at_launch(&ctx, &self.shared);
+                } else {
+                    self.hide_sent = true;
+                    crate::platform::hide_now(&ctx, &self.shared);
+                }
             }
             return;
         }
+        self.shared.mark_drawn();
         if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
             self.shared.touch();
         }
@@ -331,6 +345,15 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::same(0)),
             )
             .show(ui, |ui| {
+                // No title bar: drag the popup by any spot that isn't a field.
+                let bg = ui.interact(
+                    ui.max_rect(),
+                    egui::Id::unique("move-window"),
+                    Sense::drag(),
+                );
+                if bg.drag_started_by(egui::PointerButton::Primary) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
                 if !unlocked {
                     self.locked(ui, &p);
                 } else {

@@ -41,6 +41,21 @@ pub fn hide_now(ctx: &egui::Context, shared: &Arc<Shared>) {
     }
 }
 
+/// Starting hidden (at login). A Mac takes the window off the screen rather than hiding the app:
+/// winit asks macOS to bring a launching app forward, and when that lands after a hide it un-hides
+/// the app again, popup and all. Bringing the app forward doesn't put back a window that's off.
+pub fn hide_at_launch(ctx: &egui::Context, shared: &Arc<Shared>) {
+    #[cfg(target_os = "macos")]
+    {
+        shared
+            .visible
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+    #[cfg(not(target_os = "macos"))]
+    hide_now(ctx, shared);
+}
+
 /// Brings an open popup to the front (the hotkey pressed while another window has the focus).
 #[cfg(not(target_os = "macos"))]
 pub fn focus(shared: &Shared) {
@@ -91,33 +106,63 @@ pub mod mac {
         }
     }
 
-    pub fn show(shared: &Shared) {
+    pub fn show(shared: &Arc<Shared>) {
         shared.set_fresh();
         shared.visible.store(true, Ordering::SeqCst);
         if let Some(app) = app() {
             app.unhide(None);
-            #[allow(deprecated)]
-            app.activateIgnoringOtherApps(true);
         }
+        activate();
         if let Some(ctx) = shared.ctx.lock().unwrap().as_ref() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            ctx.request_repaint();
         }
+        shared.repaint_until_drawn();
     }
 
-    /// Back in front after Touch ID's prompt took the focus.
+    /// Opening the app from Spotlight, Finder or Launchpad while it's hidden un-hides it without
+    /// the shortcut: show the popup properly then too (fresh, drawn, Esc and clicking away close
+    /// it), not the empty frame it painted before hiding.
+    pub fn watch_unhide(shared: Arc<Shared>) {
+        use block2::RcBlock;
+        use objc2_app_kit::NSApplicationDidUnhideNotification;
+        use objc2_foundation::{NSNotification, NSNotificationCenter};
+        use std::ptr::NonNull;
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            if !shared.visible.load(Ordering::SeqCst) {
+                show(&shared);
+            }
+        });
+        let name = unsafe { NSApplicationDidUnhideNotification };
+        let token = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(name),
+                None,
+                None,
+                &block,
+            )
+        };
+        // Observed for the life of the app.
+        std::mem::forget(token);
+    }
+
+    /// To the front, with the keys. Both ways: macOS 14 may turn one down for an app that has no
+    /// Dock icon.
     pub fn activate() {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
         if let Some(app) = app() {
             #[allow(deprecated)]
             app.activateIgnoringOtherApps(true);
         }
+        #[allow(deprecated)]
+        NSRunningApplication::currentApplication()
+            .activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
     }
 
     /// The shortcut: open it, bring it forward, or close it when it's already in front.
-    pub fn toggle(shared: &Shared) {
-        let active = app().is_some_and(|a| a.isActive() && !a.isHidden());
-        if shared.visible.load(Ordering::SeqCst) && active {
+    pub fn toggle(shared: &Arc<Shared>) {
+        // Clicking away closes it, so a popup that's up is the one in front.
+        if shared.visible.load(Ordering::SeqCst) {
             shared.request_close();
         } else {
             show(shared);
@@ -134,16 +179,12 @@ pub mod mac {
         use global_hotkey::hotkey::{Code, HotKey, Modifiers};
         use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
         let wanted = crate::shared::config().hotkey;
+        // "Cmd+Shift+\\", "Cmd+Alt+P", … (global-hotkey reads Cmd and the key's own character).
         let hotkey = wanted
             .as_deref()
-            .and_then(|s| {
-                s.replace("Cmd", "Super")
-                    .replace(';', "Semicolon")
-                    .parse::<HotKey>()
-                    .ok()
-            })
+            .and_then(|s| s.parse::<HotKey>().ok())
             .unwrap_or_else(|| {
-                HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Semicolon)
+                HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Backslash)
             });
         let Ok(manager) = GlobalHotKeyManager::new() else {
             eprintln!("agentum-passwords: no global shortcut (bind `agentum-passwords` yourself)");
