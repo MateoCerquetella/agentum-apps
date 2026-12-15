@@ -96,9 +96,8 @@ pub mod mac {
         shared.visible.store(true, Ordering::SeqCst);
         if let Some(app) = app() {
             app.unhide(None);
-            #[allow(deprecated)]
-            app.activateIgnoringOtherApps(true);
         }
+        activate();
         if let Some(ctx) = shared.ctx.lock().unwrap().as_ref() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -132,18 +131,23 @@ pub mod mac {
         std::mem::forget(token);
     }
 
-    /// Back in front after Touch ID's prompt took the focus.
+    /// To the front, with the keys. Both ways: macOS 14 may turn one down for an app that has no
+    /// Dock icon.
     pub fn activate() {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
         if let Some(app) = app() {
             #[allow(deprecated)]
             app.activateIgnoringOtherApps(true);
         }
+        #[allow(deprecated)]
+        NSRunningApplication::currentApplication()
+            .activateWithOptions(NSApplicationActivationOptions::ActivateIgnoringOtherApps);
     }
 
     /// The shortcut: open it, bring it forward, or close it when it's already in front.
     pub fn toggle(shared: &Arc<Shared>) {
-        let active = app().is_some_and(|a| a.isActive() && !a.isHidden());
-        if shared.visible.load(Ordering::SeqCst) && active {
+        // Clicking away closes it, so a popup that's up is the one in front.
+        if shared.visible.load(Ordering::SeqCst) {
             shared.request_close();
         } else {
             show(shared);
