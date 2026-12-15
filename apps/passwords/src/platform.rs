@@ -91,7 +91,7 @@ pub mod mac {
         }
     }
 
-    pub fn show(shared: &Shared) {
+    pub fn show(shared: &Arc<Shared>) {
         shared.set_fresh();
         shared.visible.store(true, Ordering::SeqCst);
         if let Some(app) = app() {
@@ -102,8 +102,8 @@ pub mod mac {
         if let Some(ctx) = shared.ctx.lock().unwrap().as_ref() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            ctx.request_repaint();
         }
+        shared.repaint_until_drawn();
     }
 
     /// Back in front after Touch ID's prompt took the focus.
@@ -115,7 +115,7 @@ pub mod mac {
     }
 
     /// The shortcut: open it, bring it forward, or close it when it's already in front.
-    pub fn toggle(shared: &Shared) {
+    pub fn toggle(shared: &Arc<Shared>) {
         let active = app().is_some_and(|a| a.isActive() && !a.isHidden());
         if shared.visible.load(Ordering::SeqCst) && active {
             shared.request_close();

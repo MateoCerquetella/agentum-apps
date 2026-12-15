@@ -293,6 +293,7 @@ impl eframe::App for App {
             }
             return;
         }
+        self.shared.mark_drawn();
         if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
             self.shared.touch();
         }
