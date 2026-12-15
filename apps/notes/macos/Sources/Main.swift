@@ -354,6 +354,45 @@ func installedRelease() -> String {
     return text.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// The Update button runs what the hourly updater runs (`sh -s notes --update`), now. The script is
+/// saved first, so a failed download is an error and not an empty script that "succeeds".
+let updateScript = [
+    "f=$(mktemp) || exit 1",
+    "curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh -o \"$f\" || { rm -f \"$f\"; echo \"Agentum apps install: couldn't reach GitHub\" >&2; exit 1; }",
+    "sh \"$f\" notes --update; s=$?; rm -f \"$f\"; exit $s",
+].joined(separator: "\n")
+
+/// Installs the newest release if there is one, off the main thread. `installed` is what's on disk
+/// after it (newer than `running` means: restart to use it).
+func runUpdate(running: String, completion: @escaping (Bool, Any) -> Void) {
+    DispatchQueue.global(qos: .userInitiated).async {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", updateScript]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do {
+            try process.run()
+        } catch {
+            completion(false, "Couldn't start the updater: \(error.localizedDescription)")
+            return
+        }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        process.waitUntilExit()
+        if !output.isEmpty { NSLog("agentum-notes: update: \(output)") }
+        guard process.terminationStatus == 0 else {
+            var last = output.split(separator: "\n").last.map(String.init) ?? "the installer failed (\(process.terminationStatus))"
+            if last.hasPrefix("Agentum apps install: ") { last.removeFirst("Agentum apps install: ".count) }
+            while last.hasSuffix(".") { last.removeLast() }
+            completion(false, last.prefix(1).uppercased() + last.dropFirst() + ".")
+            return
+        }
+        completion(true, ["running": running, "installed": installedRelease()])
+    }
+}
+
 func autostartEnabled() -> Bool {
     FileManager.default.fileExists(atPath: loginItem.path)
 }
@@ -569,6 +608,12 @@ enum CommandDispatch {
         case "quit":
             app?.quitApp()
             return true
+        case "version":
+            return ["running": app?.runningRelease ?? installedRelease(), "installed": installedRelease()]
+        case "restart":
+            // After this reply: the page has saved, and the reply must reach it before the quit.
+            DispatchQueue.main.async { app?.restartIfUpdated(now: true) }
+            return true
         case "enableAutostart":
             try enableAutostart()
             return true
@@ -715,6 +760,12 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         let surface = self.surface
         if cmd == "hubFetch", let id, let app = self.app {
             app.hubFetch(args) { ok, out in
+                DispatchQueue.main.async { app.resolve(id, ok: ok, out: out, to: surface) }
+            }
+            return
+        }
+        if cmd == "update", let id, let app = self.app {
+            runUpdate(running: app.runningRelease) { ok, out in
                 DispatchQueue.main.async { app.resolve(id, ok: ok, out: out, to: surface) }
             }
             return
@@ -931,10 +982,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     /// Restart into a newer release the updater installed, once no window is open (so nothing is
     /// mid-edit). The new copy starts hidden and waits for this one to quit (it holds the hotkey).
-    func restartIfUpdated() {
+    /// `now` (the Update button's Restart): even with a window open, coming back in the Notes window.
+    func restartIfUpdated(now: Bool = false) {
         let release = installedRelease()
         guard !release.isEmpty, release != runningRelease, !restarting else { return }
-        guard !panel.isVisible, notesWindow?.isVisible != true else { return }
+        let notesOpen = notesWindow?.isVisible == true
+        guard now || (!panel.isVisible && !notesOpen) else { return }
         restarting = true
         NSLog("agentum-notes: restarting into \(release) (was \(runningRelease))")
         saveGeometry()
@@ -942,7 +995,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         config.createsNewApplicationInstance = true
         config.activates = false
         config.addsToRecentItems = false
-        config.arguments = ["--hidden", "--after", String(getpid())]
+        config.arguments = (now && notesOpen ? [] : ["--hidden"]) + ["--after", String(getpid())]
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
             DispatchQueue.main.async {
                 if let error = error {
@@ -1564,6 +1617,7 @@ func runSelfTest() -> Int32 {
         check((try? CommandDispatch.run("broadcast", [:], app: nil)) == nil, "broadcast needs a name")
         check(try CommandDispatch.run("float", ["id": id], app: nil, from: .notes) as? Bool == true, "float answers true")
         check(try CommandDispatch.run("showNotes", [:], app: nil) as? Bool == true, "showNotes answers true")
+        check((try CommandDispatch.run("version", [:], app: nil) as? [String: String])?["installed"] != nil, "version answers the installed release")
     } catch {
         print("FAIL threw: \(error)")
         failures += 1
