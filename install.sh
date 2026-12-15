@@ -312,7 +312,7 @@ EOF
         launchctl bootout "gui/$uid/dev.agentum.passwords.update" 2>/dev/null || true
         launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/dev.agentum.passwords.update.plist" || true
         launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/dev.agentum.passwords.plist"
-        say "$name is installed in $dest and running. Cmd+Shift+; opens it."
+        say "$name is installed in $dest and running. Cmd+Shift+\\ opens it."
         exit 0
     fi
     open "$dest/$name.app"
@@ -415,7 +415,8 @@ EOF
         say "$name is installed. $bindir/$bin opens and closes it: bind that to a key."
         if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
             say "For Hyprland, add:"
-            say "  hl.bind(\"CTRL + SHIFT + semicolon\", hl.dsp.exec_cmd(\"$bindir/$bin\"))"
+            say "  hl.bind(\"CTRL + SHIFT + backslash\", hl.dsp.exec_cmd(\"$bindir/$bin\"))"
+            say "  hl.bind(\"CTRL + SHIFT + bar\", hl.dsp.exec_cmd(\"$bindir/$bin\"))"
             say "  hl.window_rule({ match = { class = \"^agentum-passwords\$\" }, float = true, center = true, pin = true })"
         fi
         exit 0

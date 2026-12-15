@@ -11,7 +11,7 @@ What it shares with Agentum Notes: the same kind of shortcut popup, **Touch ID**
 connected to), and **updates** that wait until nothing would be lost.
 
 - **Shortcut:** `agentum-passwords` opens the popup, or closes it. On Linux your compositor owns
-  the key (see Hyprland below); on a Mac the app registers **Cmd+Shift+;** (next to Notes'
+  the key (see Hyprland below); on a Mac the app registers **Cmd+Shift+\\** (Notes has
   Cmd+Shift+').
 - **Keys:** type to search (title first, then user name, site, group). **Enter** copies the
   password and closes. **Ctrl/Cmd+B** copies the user name, **Ctrl/Cmd+U** opens the site,
@@ -51,7 +51,10 @@ moves to the new one on its own once the vault is locked and the popup closed.
 On Hyprland, bind it and float it:
 
 ```lua
-hl.bind("CTRL + SHIFT + semicolon", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/agentum-passwords"))
+-- Shift+\ is "bar" to Hyprland, so bind both.
+for _, keys in ipairs({ "CTRL + SHIFT + backslash", "CTRL + SHIFT + bar" }) do
+    hl.bind(keys, hl.dsp.exec_cmd(os.getenv("HOME") .. "/.local/bin/agentum-passwords"))
+end
 hl.window_rule({
     match  = { class = "^agentum-passwords$" },
     float  = true,
@@ -76,7 +79,7 @@ change anything, write `~/.config/agentum-passwords/config.json` (Mac:
   "mode": "system",
   "lock_after_minutes": 30,
   "clear_clipboard_seconds": 30,
-  "hotkey": "Cmd+Shift+;",
+  "hotkey": "Cmd+Shift+\\",
   "touch_id": true
 }
 ```

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build "Agentum Passwords.app" (no Dock icon: it lives on its shortcut, Cmd+Shift+;).
+# Build "Agentum Passwords.app" (no Dock icon: it lives on its shortcut, Cmd+Shift+\).
 # AGENTUM_PASSWORDS_UNIVERSAL=1 builds one binary for Apple Silicon and Intel.
 set -euo pipefail
 

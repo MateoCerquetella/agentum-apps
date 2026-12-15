@@ -31,8 +31,8 @@ pub struct Config {
     /// Clear a copied password from the clipboard after this many seconds (default 30).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clear_clipboard_seconds: Option<u64>,
-    /// macOS: the global shortcut (default "Cmd+Shift+;"). On Linux, bind `agentum-passwords` in
-    /// your compositor instead.
+    /// macOS: the global shortcut (default `Cmd+Shift+\`; Agentum Notes has `Cmd+Shift+'`).
+    /// On Linux, bind `agentum-passwords` in your compositor instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
     /// macOS: unlock with Touch ID (default on). The master password goes in your login Keychain

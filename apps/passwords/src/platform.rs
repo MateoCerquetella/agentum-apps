@@ -160,16 +160,12 @@ pub mod mac {
         use global_hotkey::hotkey::{Code, HotKey, Modifiers};
         use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
         let wanted = crate::shared::config().hotkey;
+        // "Cmd+Shift+\\", "Cmd+Alt+P", … (global-hotkey reads Cmd and the key's own character).
         let hotkey = wanted
             .as_deref()
-            .and_then(|s| {
-                s.replace("Cmd", "Super")
-                    .replace(';', "Semicolon")
-                    .parse::<HotKey>()
-                    .ok()
-            })
+            .and_then(|s| s.parse::<HotKey>().ok())
             .unwrap_or_else(|| {
-                HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Semicolon)
+                HotKey::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Backslash)
             });
         let Ok(manager) = GlobalHotKeyManager::new() else {
             eprintln!("agentum-passwords: no global shortcut (bind `agentum-passwords` yourself)");
