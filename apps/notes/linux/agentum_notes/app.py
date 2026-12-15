@@ -257,6 +257,92 @@ def restore_note(deleted_id: str) -> str:
     return note_id
 
 
+# --- connecting from the app (what the hub's setup.sh does, without a terminal) ---------------
+
+CA_FILE = CONFIG_DIR / "hub-ca.pem"
+
+
+def fetch_ca(host: str, port: int) -> str:
+    """The last certificate the hub sends: a homelab's own CA (as setup.sh saves it)."""
+    try:
+        out = subprocess.run(
+            ["openssl", "s_client", "-connect", f"{host}:{port}", "-servername", host, "-showcerts"],
+            input="", capture_output=True, text=True, timeout=15,
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    certs = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", out, re.S)
+    return certs[-1] + "\n" if certs else ""
+
+
+def _probe(hub: dict) -> dict:
+    return _hub_fetch({"method": "GET", "path": "/api/floatnote-device/look", "timeout": 10}, hub)
+
+
+def connect_hub(args: dict) -> dict:
+    """Checks the address and key against the hub, then saves them in device.json (keeping its
+    other keys), with the hub's CA when it needs one. The old sync journal is set aside, so every
+    note is matched up again."""
+    raw = str(args.get("origin", "")).strip().rstrip("/")
+    key = str(args.get("key", "")).strip()
+    url = urllib.parse.urlsplit(raw)
+    if url.scheme != "https" or not url.hostname or url.path or url.query or url.fragment or url.username:
+        raise RuntimeError("That isn't an Agentum address (https://…).")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", key):
+        raise RuntimeError("That code has no key in it: copy it again from Agentum.")
+    origin = f"https://{url.netloc}"
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    pem = fetch_ca(url.hostname, url.port or 443)
+    trial = CA_FILE.with_suffix(".pem.new")
+    hub: dict = {"origin": origin, "key": key}
+    try:
+        answer = None
+        if pem:
+            trial.write_text(pem)
+            try:
+                answer = _probe({**hub, "ca": str(trial)})
+                hub["ca"] = str(CA_FILE)
+            except urllib.error.URLError as error:
+                # Not the CA after all (a public certificate with a partial chain): the system's.
+                if not isinstance(error.reason, ssl.SSLError):
+                    raise
+        if answer is None:
+            answer = _probe(hub)
+    except (OSError, ssl.SSLError) as error:
+        trial.unlink(missing_ok=True)
+        raise RuntimeError(f"Couldn't reach {origin}: {getattr(error, 'reason', error)}.") from error
+    status = answer.get("status")
+    if status in (401, 403):
+        trial.unlink(missing_ok=True)
+        raise RuntimeError("Agentum refused that code. Copy it again from Agentum (Plugins → Agentum Notes).")
+    if status != 200:
+        trial.unlink(missing_ok=True)
+        raise RuntimeError(f"Agentum answered {status}: is Agentum Notes on in its plugins?")
+    if hub.get("ca"):
+        os.replace(trial, CA_FILE)
+        os.chmod(CA_FILE, 0o600)
+    else:
+        trial.unlink(missing_ok=True)
+    try:
+        config = json.loads(DEVICE_FILE.read_text())
+        if not isinstance(config, dict):
+            config = {}
+    except FileNotFoundError:
+        config = {}
+    except (OSError, ValueError):
+        shutil.copyfile(DEVICE_FILE, DEVICE_FILE.with_suffix(".json.bak"))
+        config = {}
+    config["hub"] = hub
+    tmp = DEVICE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(config, indent=2) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, DEVICE_FILE)
+    for journal in (SYNC_FILE, CONFIG_DIR / "sync-mote.json"):
+        if journal.exists():
+            os.replace(journal, journal.with_suffix(".json.bak"))
+    return {"origin": origin}
+
+
 # --- appearance --------------------------------------------------------------
 
 WRAYTH_COLORS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "kitty" / "wrayth-colors.conf"
@@ -419,26 +505,27 @@ def run_update() -> dict:
     return {"running": RUNNING_RELEASE, "installed": installed_release()}
 
 
-def _hub_fetch(args: dict) -> dict:
-    if not HUB:
+def _hub_fetch(args: dict, hub: dict | None = None) -> dict:
+    HUB_ = hub or HUB
+    if not HUB_:
         raise RuntimeError("Agentum Notes has no hub configured.")
     method = str(args.get("method", "GET")).upper()
     path = str(args.get("path", ""))
     if method not in {"GET", "PUT", "POST", "DELETE"} or not path.startswith("/api/floatnote-device/"):
         raise RuntimeError("Unsupported hub request.")
-    origin = str(HUB.get("origin", "")).rstrip("/")
+    origin = str(HUB_.get("origin", "")).rstrip("/")
     url = origin + path
     query = args.get("query") or {}
     if query:
         url += "?" + urllib.parse.urlencode(query)
-    headers = {"Authorization": f"Bearer {HUB.get('key', '')}", "Accept": "application/json"}
+    headers = {"Authorization": f"Bearer {HUB_.get('key', '')}", "Accept": "application/json"}
     data = None
     if args.get("body") is not None and method not in {"GET", "DELETE"}:
         data = json.dumps(args["body"]).encode("utf-8")
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     timeout = min(max(float(args.get("timeout", 10)), 1), 45)
-    ca = HUB.get("ca")
+    ca = HUB_.get("ca")
     if ca:
         ca = str(Path(ca).expanduser())
     context = ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
@@ -818,6 +905,10 @@ class NotesApp(Gtk.Application):
             if mid is not None:
                 threading.Thread(target=self._update, args=(pane, mid), daemon=True).start()
             return
+        if cmd == "connect":
+            if mid is not None:
+                threading.Thread(target=self._connect, args=(pane, mid, args), daemon=True).start()
+            return
         try:
             ok, out = True, self._dispatch(cmd, args, pane)
         except Exception as error:  # noqa: BLE001
@@ -831,6 +922,16 @@ class NotesApp(Gtk.Application):
         except Exception as error:  # noqa: BLE001
             ok, out = False, str(error)
         GLib.idle_add(self._resolve, pane, mid, ok, out)
+
+    def _connect(self, pane: Pane, mid: int, args: dict) -> None:
+        try:
+            ok, out = True, connect_hub(args)
+        except Exception as error:  # noqa: BLE001
+            ok, out = False, str(error)
+        GLib.idle_add(self._resolve, pane, mid, ok, out)
+        if ok:
+            # device.json is read at start: come back connected, in the Notes window.
+            GLib.timeout_add(1200, self.restart_now)
 
     def _update(self, pane: Pane, mid: int) -> None:
         try:

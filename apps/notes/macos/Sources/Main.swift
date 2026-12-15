@@ -764,6 +764,16 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
             return
         }
+        if cmd == "connect", let id, let app = self.app {
+            app.connectHub(args) { ok, out in
+                DispatchQueue.main.async {
+                    app.resolve(id, ok: ok, out: out, to: surface)
+                    // device.json is read at start: come back connected, in the Notes window.
+                    if ok { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { app.relaunch(showNotes: true, why: "connected to \(out)") } }
+                }
+            }
+            return
+        }
         if cmd == "update", let id, let app = self.app {
             runUpdate(running: app.runningRelease) { ok, out in
                 DispatchQueue.main.async { app.resolve(id, ok: ok, out: out, to: surface) }
@@ -988,18 +998,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         guard !release.isEmpty, release != runningRelease, !restarting else { return }
         let notesOpen = notesWindow?.isVisible == true
         guard now || (!panel.isVisible && !notesOpen) else { return }
+        relaunch(showNotes: now && notesOpen, why: "into \(release) (was \(runningRelease))")
+    }
+
+    /// Start a new copy (it waits for this one to quit: it holds the hotkey), then quit.
+    func relaunch(showNotes: Bool, why: String) {
+        guard !restarting else { return }
         restarting = true
-        NSLog("agentum-notes: restarting into \(release) (was \(runningRelease))")
+        NSLog("agentum-notes: restarting \(why)")
         saveGeometry()
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = true
-        config.activates = false
+        config.activates = showNotes
         config.addsToRecentItems = false
-        config.arguments = (now && notesOpen ? [] : ["--hidden"]) + ["--after", String(getpid())]
+        config.arguments = (showNotes ? [] : ["--hidden"]) + ["--after", String(getpid())]
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, error in
             DispatchQueue.main.async {
                 if let error = error {
-                    NSLog("agentum-notes: couldn't start \(release): \(error.localizedDescription)")
+                    NSLog("agentum-notes: couldn't restart: \(error.localizedDescription)")
                     self.restarting = false
                     return
                 }
@@ -1378,8 +1394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         NSApp.terminate(nil)
     }
 
-    func hubFetch(_ args: [String: Any], completion: @escaping (Bool, Any) -> Void) {
-        guard let hub = device.hub else {
+    func hubFetch(_ args: [String: Any], hub override: HubConfig? = nil, completion: @escaping (Bool, Any) -> Void) {
+        guard let hub = override ?? device.hub else {
             completion(false, "Agentum Notes has no hub configured.")
             return
         }
@@ -1559,6 +1575,111 @@ final class HubTrust: NSObject, URLSessionDelegate {
             }
         }
         completionHandler(.performDefaultHandling, nil)
+    }
+}
+
+// MARK: - Connecting from the app (what the hub's setup.sh does, without a terminal)
+
+let caFile = configDir.appendingPathComponent("hub-ca.pem")
+
+/// The last certificate the hub sends: a homelab's own CA (as setup.sh saves it).
+func fetchCA(host: String, port: Int) -> String {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+    process.arguments = ["s_client", "-connect", "\(host):\(port)", "-servername", host, "-showcerts"]
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    process.standardInput = Pipe()
+    do { try process.run() } catch { return "" }
+    (process.standardInput as? Pipe)?.fileHandleForWriting.closeFile()
+    let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: killer)
+    let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    killer.cancel()
+    let pattern = try! NSRegularExpression(pattern: "-----BEGIN CERTIFICATE-----[\\s\\S]*?-----END CERTIFICATE-----")
+    let range = NSRange(text.startIndex..., in: text)
+    guard let last = pattern.matches(in: text, range: range).last, let r = Range(last.range, in: text) else { return "" }
+    return String(text[r]) + "\n"
+}
+
+extension AppDelegate {
+    /// Checks the address and key against the hub, then saves them in device.json (keeping its
+    /// other keys), with the hub's CA when it sends one. The old sync journal is set aside, so every
+    /// note is matched up again.
+    func connectHub(_ args: [String: Any], completion: @escaping (Bool, Any) -> Void) {
+        let raw = ((args["origin"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = ((args["key"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "https",
+              let host = parts.host, !host.isEmpty, parts.path.isEmpty || parts.path == "/",
+              parts.query == nil, parts.fragment == nil, parts.user == nil else {
+            completion(false, "That isn't an Agentum address (https://…).")
+            return
+        }
+        guard key.range(of: "^[A-Za-z0-9_-]{32,}$", options: .regularExpression) != nil else {
+            completion(false, "That code has no key in it: copy it again from Agentum.")
+            return
+        }
+        let origin = "https://\(host)" + (parts.port.map { ":\($0)" } ?? "")
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+            let pem = fetchCA(host: host, port: parts.port ?? 443)
+            let trial = configDir.appendingPathComponent("hub-ca.pem.new")
+            if !pem.isEmpty { try? pem.write(to: trial, atomically: true, encoding: .utf8) }
+            let probe = HubConfig(origin: URL(string: origin)!, key: key, ca: pem.isEmpty ? nil : trial)
+            // HubTrust falls back to the system's trust when the hub's certificate is a public one.
+            self.hubFetch(["method": "GET", "path": "/api/floatnote-device/look", "timeout": 10], hub: probe) { ok, out in
+                let fail = { (message: String) in
+                    try? FileManager.default.removeItem(at: trial)
+                    completion(false, message)
+                }
+                guard ok, let answer = out as? [String: Any], let status = answer["status"] as? Int else {
+                    fail("Couldn't reach \(origin): \(out).")
+                    return
+                }
+                if status == 401 || status == 403 {
+                    fail("Agentum refused that code. Copy it again from Agentum (Plugins → Agentum Notes).")
+                    return
+                }
+                guard status == 200 else {
+                    fail("Agentum answered \(status): is Agentum Notes on in its plugins?")
+                    return
+                }
+                var hub: [String: Any] = ["origin": origin, "key": key]
+                let fm = FileManager.default
+                if !pem.isEmpty {
+                    try? fm.removeItem(at: caFile)
+                    try? fm.moveItem(at: trial, to: caFile)
+                    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: caFile.path)
+                    hub["ca"] = caFile.path
+                }
+                var config: [String: Any] = [:]
+                if fm.fileExists(atPath: deviceFile.path) {
+                    if let existing = readJSON(deviceFile) {
+                        config = existing
+                    } else {
+                        try? fm.removeItem(at: deviceFile.appendingPathExtension("bak"))
+                        try? fm.copyItem(at: deviceFile, to: deviceFile.appendingPathExtension("bak"))
+                    }
+                }
+                config["hub"] = hub
+                do {
+                    let data = try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys])
+                    try data.write(to: deviceFile, options: .atomic)
+                    try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: deviceFile.path)
+                } catch {
+                    completion(false, "Couldn't save the connection: \(error.localizedDescription)")
+                    return
+                }
+                for journal in [syncFile, configDir.appendingPathComponent("sync-mote.json")] where fm.fileExists(atPath: journal.path) {
+                    let bak = journal.deletingPathExtension().appendingPathExtension("json.bak")
+                    try? fm.removeItem(at: bak)
+                    try? fm.moveItem(at: journal, to: bak)
+                }
+                completion(true, ["origin": origin])
+            }
+        }
     }
 }
 
