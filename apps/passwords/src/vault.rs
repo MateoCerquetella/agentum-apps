@@ -222,7 +222,8 @@ impl Vault {
     /// Saves one new or changed entry. The file is read again first if it changed on disk, so an
     /// edit from another computer isn't lost; the result goes to a temporary file, is opened again
     /// and checked, the old file is copied to `backups`, and only then replaces the vault.
-    pub fn save(&mut self, draft: &Draft, backups: &Path) -> Result<EntryId, String> {
+    /// The file as it is now, ready to change: read again if Syncthing brought a newer one.
+    fn current_db(&self) -> Result<Database, String> {
         let mut db = if self.changed_on_disk() {
             open_db(&self.path, &self.key)?
         } else {
@@ -235,10 +236,111 @@ impl Vault {
              Encryption settings, switch it to KDBX 4 and save; then it can be edited here"
                 .to_string()
         })?;
+        Ok(db)
+    }
+
+    pub fn save(&mut self, draft: &Draft, backups: &Path) -> Result<EntryId, String> {
+        let mut db = self.current_db()?;
         let before = count_entries(&db);
         let id = apply(&mut db, draft)?;
         let expect = before + usize::from(draft.id.is_none());
+        self.write(&db, backups, |check| {
+            let saved = check
+                .entry(id)
+                .ok_or("The saved file lost the entry; the vault is unchanged")?;
+            let same = |k: &str, v: &str| saved.get(k).unwrap_or_default() == v;
+            if !(same(fields::TITLE, &draft.title)
+                && same(fields::USERNAME, &draft.user)
+                && same(fields::PASSWORD, &draft.password)
+                && same(fields::URL, &draft.url)
+                && same(fields::NOTES, &draft.notes))
+            {
+                return Err(
+                    "The saved file didn't read back the same; the vault is unchanged".to_string(),
+                );
+            }
+            if count_entries(check) != expect {
+                return Err(
+                    "The saved file has a different number of entries; the vault is unchanged"
+                        .to_string(),
+                );
+            }
+            Ok(())
+        })?;
+        Ok(id)
+    }
 
+    /// Syncthing's copies from an edit made on two computers at once, next to the vault:
+    /// `passwords.sync-conflict-20261215-101010-ABCD123.kdbx`.
+    pub fn conflicts(&self) -> Vec<PathBuf> {
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        let Some(stem) = self.path.file_stem().and_then(|s| s.to_str()) else {
+            return Vec::new();
+        };
+        let prefix = format!("{stem}.sync-conflict-");
+        let mut found: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".kdbx"))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// Merges Syncthing's conflict copies into the vault as KeePassXC's "Merge from database"
+    /// does: both sides' edits stay, the older one in the entry's history, and a delete wins over
+    /// an older edit. The copies then move to the backups. A copy with another password stays.
+    pub fn merge_conflicts(&mut self, backups: &Path) -> Result<usize, String> {
+        let found = self.conflicts();
+        if found.is_empty() {
+            return Ok(0);
+        }
+        let mut db = self.current_db()?;
+        let mut merged = Vec::new();
+        for path in found {
+            let Ok(other) = open_db(&path, &self.key) else {
+                continue;
+            };
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            db.merge(&other)
+                .map_err(|e| format!("Couldn't merge {name}: {e}; the vault is unchanged"))?;
+            merged.push(path);
+        }
+        if merged.is_empty() {
+            return Ok(0);
+        }
+        let expect = count_entries(&db);
+        self.write(&db, backups, |check| {
+            if count_entries(check) == expect {
+                Ok(())
+            } else {
+                Err("The merged file read back different; the vault is unchanged".to_string())
+            }
+        })?;
+        for path in &merged {
+            stash(path, backups)?;
+        }
+        Ok(merged.len())
+    }
+
+    /// Writes `db` next to the vault, reads it back with the same key and lets `verify` look at
+    /// it, keeps a backup of the old file, and only then swaps it in.
+    fn write(
+        &mut self,
+        db: &Database,
+        backups: &Path,
+        verify: impl FnOnce(&Database) -> Result<(), String>,
+    ) -> Result<(), String> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
         let name = self
             .path
@@ -262,26 +364,7 @@ impl Vault {
             let check = open_db(&tmp, &self.key).map_err(|e| {
                 format!("The saved file didn't open again ({e}); the vault is unchanged")
             })?;
-            let saved = check
-                .entry(id)
-                .ok_or("The saved file lost the entry; the vault is unchanged")?;
-            let same = |k: &str, v: &str| saved.get(k).unwrap_or_default() == v;
-            if !(same(fields::TITLE, &draft.title)
-                && same(fields::USERNAME, &draft.user)
-                && same(fields::PASSWORD, &draft.password)
-                && same(fields::URL, &draft.url)
-                && same(fields::NOTES, &draft.notes))
-            {
-                return Err(
-                    "The saved file didn't read back the same; the vault is unchanged".to_string(),
-                );
-            }
-            if count_entries(&check) != expect {
-                return Err(
-                    "The saved file has a different number of entries; the vault is unchanged"
-                        .to_string(),
-                );
-            }
+            verify(&check)?;
             backup(&self.path, backups)?;
             fs::rename(&tmp, &self.path).map_err(|e| format!("Can't replace the vault: {e}"))?;
             Ok(check)
@@ -291,7 +374,7 @@ impl Vault {
                 self.db = check;
                 self.mtime = mtime(&self.path);
                 self.index();
-                Ok(id)
+                Ok(())
             }
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
@@ -299,6 +382,19 @@ impl Vault {
             }
         }
     }
+}
+
+/// Moves a merged conflict copy out of the synced folder into the backups (copying when they're
+/// on different disks).
+fn stash(path: &Path, dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Can't make the backup folder: {e}"))?;
+    let to = dir.join(path.file_name().unwrap_or_default());
+    if fs::rename(path, &to).is_err() {
+        fs::copy(path, &to)
+            .and_then(|_| fs::remove_file(path))
+            .map_err(|e| format!("Merged, but couldn't move {} away: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 fn count_entries(db: &Database) -> usize {
@@ -660,6 +756,59 @@ pub mod tests {
                 && titles.contains(&"From jupiter".to_string()),
             "{titles:?}"
         );
+    }
+
+    #[test]
+    fn merges_a_syncthing_conflict_copy() {
+        let dir = tempdir();
+        let path = fixture(&dir, "pw");
+        // Two computers edit the same vault offline; Syncthing keeps one and renames the other.
+        let conflict = dir.join("test.sync-conflict-20261215-101010-ABCD123.kdbx");
+        fs::copy(&path, &conflict).unwrap();
+        let mut theirs = Vault::open(conflict.clone(), key("pw")).unwrap();
+        let gh = theirs
+            .items
+            .iter()
+            .find(|i| i.title == "GitHub")
+            .unwrap()
+            .id;
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        theirs
+            .save(
+                &Draft {
+                    id: Some(gh),
+                    title: "GitHub".into(),
+                    user: "octo".into(),
+                    password: Zeroizing::new("from-mars".into()),
+                    url: "https://github.com".into(),
+                    ..Default::default()
+                },
+                &dir.join("b2"),
+            )
+            .unwrap();
+        let mut mine = Vault::open(path.clone(), key("pw")).unwrap();
+        mine.save(
+            &Draft {
+                title: "From jupiter".into(),
+                ..Default::default()
+            },
+            &dir.join("b1"),
+        )
+        .unwrap();
+        // Another vault's conflict copy, and a copy with another password, are left alone.
+        let other = dir.join("other.sync-conflict-20261215-101010-ABCD123.kdbx");
+        fs::copy(&path, &other).unwrap();
+
+        assert_eq!(mine.conflicts(), std::slice::from_ref(&conflict));
+        let backups = dir.join("backups");
+        assert_eq!(mine.merge_conflicts(&backups).unwrap(), 1);
+        assert!(!conflict.exists() && other.exists());
+        assert!(backups.join(conflict.file_name().unwrap()).exists());
+        let again = Vault::open(path, key("pw")).unwrap();
+        assert_eq!(again.password(gh).unwrap().as_str(), "from-mars");
+        assert!(again.items.iter().any(|i| i.title == "From jupiter"));
+        assert_eq!(again.items.len(), 4);
+        assert_eq!(mine.merge_conflicts(&backups).unwrap(), 0);
     }
 
     /// A vault KeePassXC made: `AGENTUM_PASSWORDS_COMPAT=/path/file.kdbx PW=… cargo test -- --ignored`

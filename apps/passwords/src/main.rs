@@ -188,12 +188,8 @@ fn options() -> eframe::NativeOptions {
 #[cfg(not(target_os = "macos"))]
 fn creator(shared: Arc<Shared>) -> eframe::AppCreator<'static> {
     Box::new(move |cc| {
-        let cfg = shared::config();
-        look::apply(
-            &cc.egui_ctx,
-            cfg.theme.as_deref().unwrap_or("glance"),
-            cfg.mode.as_deref().unwrap_or("system"),
-        );
+        let (theme, mode) = look::current();
+        look::apply(&cc.egui_ctx, &theme, &mode);
         Ok(Box::new(app::App::new(shared)))
     })
 }
@@ -251,12 +247,8 @@ fn run(shared: Arc<Shared>, _rx: std::sync::mpsc::Receiver<Cmd>, show: bool) {
         Some(ctx),
         Box::new(move |cc| {
             platform::mac::register_hotkey(me.clone());
-            let cfg = shared::config();
-            look::apply(
-                &cc.egui_ctx,
-                cfg.theme.as_deref().unwrap_or("glance"),
-                cfg.mode.as_deref().unwrap_or("system"),
-            );
+            let (theme, mode) = look::current();
+            look::apply(&cc.egui_ctx, &theme, &mode);
             if start_hidden {
                 me.request_close();
             }

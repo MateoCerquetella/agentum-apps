@@ -1,7 +1,7 @@
 //! The popup: unlock, search, copy, read an entry, add or change one. Keyboard first, like the
 //! Quick Note: the search field always has the keys, Enter copies the password and closes.
 use crate::look::{self, Palette};
-use crate::shared::{Shared, Status};
+use crate::shared::{Shared, Status, Via};
 use crate::vault::{self, Draft, Item, Key};
 use eframe::egui::{self, Align, FontId, Key as K, Modifiers, RichText, Sense, Theme, Ui};
 use keepass::db::{EntryId, GroupId};
@@ -41,6 +41,9 @@ pub struct App {
     opened: Instant,
     closing: bool,
     hide_sent: bool,
+    /// macOS: Touch ID can open the vault, and whether this show already asked.
+    touch_ready: bool,
+    touch_tried: bool,
 }
 
 impl App {
@@ -62,6 +65,8 @@ impl App {
             opened: Instant::now(),
             closing: false,
             hide_sent: false,
+            touch_ready: false,
+            touch_tried: false,
         };
         app.fresh();
         app
@@ -94,8 +99,19 @@ impl App {
                 self.selected = 0;
             }
         }
+        self.touch_tried = false;
+        #[cfg(target_os = "macos")]
+        {
+            self.touch_ready = self.shared.vault.lock().unwrap().is_none()
+                && self
+                    .shared
+                    .vault_path()
+                    .is_some_and(|p| crate::platform::touch::ready(&p));
+        }
         self.shared.touch();
         self.shared.reload_if_changed();
+        self.shared.merge_conflicts();
+        look::refresh(self.shared.clone());
     }
 
     /// Closes the popup. One more, empty frame is painted first, so a Mac never flashes the old
@@ -240,9 +256,7 @@ impl App {
 }
 
 fn self_theme() -> String {
-    crate::shared::config()
-        .theme
-        .unwrap_or_else(|| "glance".into())
+    look::current().0
 }
 
 impl eframe::App for App {
@@ -254,6 +268,10 @@ impl eframe::App for App {
         }
         if self.shared.take_close_req() {
             self.close(ctx);
+        }
+        if look::take_changed() {
+            let (theme, mode) = look::current();
+            look::apply(ctx, &theme, &mode);
         }
         // Linux destroys the window, so there's no old frame to hide first: close right away.
         if cfg!(not(target_os = "macos")) && self.closing && !self.hide_sent {
@@ -280,7 +298,10 @@ impl eframe::App for App {
         }
         // Clicking away closes it on a Mac, as Spotlight does (Linux keeps it until Esc or the hotkey).
         let focused = ctx.input(|i| i.viewport().focused);
-        if focused == Some(true) {
+        if self.shared.prompting() {
+            // Touch ID's prompt has the focus: losing it then isn't clicking away.
+            self.was_focused = false;
+        } else if focused == Some(true) {
             self.was_focused = true;
         }
         self.shared.set_focused(focused == Some(true));
@@ -431,12 +452,22 @@ impl App {
                 if enter && !busy {
                     let key = Key { password: std::mem::take(&mut self.master), keyfile: crate::shared::config().keyfile_path() };
                     self.master = Zeroizing::new(String::new());
-                    self.shared.unlock(path.clone().unwrap(), key);
+                    self.shared.unlock(path.clone().unwrap(), key, Via::Typed);
                     forget_secret_fields(&ctx);
                     self.focus = true;
                 }
+                #[cfg(target_os = "macos")]
+                if self.touch_ready && !self.touch_tried && !busy {
+                    self.touch_tried = true;
+                    crate::platform::touch::unlock(&self.shared, path.clone().unwrap());
+                }
                 ui.add_space(14.0);
-                ui.label(RichText::new("Unlocks until it's idle for a while. Enter to open.").color(p.subdue).size(12.0));
+                let hint = if self.touch_ready {
+                    "Touch ID, or type it and Enter. Stays unlocked until it's idle for a while."
+                } else {
+                    "Unlocks until it's idle for a while. Enter to open."
+                };
+                ui.label(RichText::new(hint).color(p.subdue).size(12.0));
             } else {
                 ui.label(RichText::new("Where's your KeePass file?").color(p.hi).size(18.0));
                 ui.add_space(6.0);

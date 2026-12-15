@@ -215,7 +215,7 @@ Darwin)
         fi
     elif [ "$app" = passwords ]; then
         # An update leaves the running copy (and the unlocked vault) alone; it moves to the new one
-        # when it's next started (at login).
+        # on its own once it's locked and closed.
         if [ -z "$update" ]; then
             launchctl bootout "gui/$uid/dev.agentum.passwords" 2>/dev/null || true
             for d in /Applications "$HOME/Applications"; do
@@ -306,7 +306,7 @@ EOF
         mac_agent dev.agentum.passwords "$dest/$name.app/Contents/MacOS/$bin"
         mac_updater
         if [ -n "$update" ]; then
-            say "$name $tag is installed; it starts on it at the next login."
+            say "$name $tag is installed; it moves to it once it's locked and closed."
             exit 0
         fi
         launchctl bootout "gui/$uid/dev.agentum.passwords.update" 2>/dev/null || true

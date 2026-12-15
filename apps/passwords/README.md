@@ -6,6 +6,10 @@ press the key, type a few letters, Enter, and the password is on the clipboard. 
 dark, its font). It reads and writes the same file as KeePassXC and KeePassium, so it syncs the
 way your vault already does (Syncthing, say).
 
+What it shares with Agentum Notes: the same kind of shortcut popup, **Touch ID** on a Mac,
+**Agentum's look** (the one set in Agentum's Settings → Appearance, asked from the hub Notes is
+connected to), and **updates** that wait until nothing would be lost.
+
 - **Shortcut:** `agentum-passwords` opens the popup, or closes it. On Linux your compositor owns
   the key (see Hyprland below); on a Mac the app registers **Cmd+Shift+;** (next to Notes'
   Cmd+Shift+').
@@ -23,6 +27,15 @@ way your vault already does (Syncthing, say).
   writes a temporary file, opens that again and checks it, copies the old vault to
   `backups/` (the newest 20), and only then replaces it. An edit keeps the old version in the
   entry's history, as KeePassXC does. 2FA codes aren't shown.
+- **Sync:** when Syncthing brings a newer vault, the list reloads. When two computers changed it
+  at once, Syncthing keeps a `passwords.sync-conflict-….kdbx` next to it; the app merges that
+  copy in as KeePassXC's "Merge from database" does (both edits kept, the older one in the
+  entry's history), through the same checked save, and moves the copy to `backups/`.
+- **Touch ID (Mac):** once you've typed the master password, it's kept in your login Keychain
+  and the popup asks for your fingerprint instead. After an update the Mac may want the password
+  typed once more. `"touch_id": false` turns it off.
+- **Agentum's look:** with Agentum Notes connected to Agentum, the popup follows Agentum's theme
+  and light or dark (it remembers the last one offline). `theme` and `mode` in the settings win.
 
 ## Install
 
@@ -32,8 +45,8 @@ curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/
 
 On Linux it goes to `~/.local/share/agentum-passwords` (and `~/.local/bin/agentum-passwords`,
 **Agentum Passwords** in your launcher). On a Mac, to `/Applications` with a login item that
-starts it hidden; it has no Dock icon. Either way it updates itself every hour, and the running
-copy moves to the new one when it's next started.
+starts it hidden; it has no Dock icon. Either way it updates itself every hour; the running copy
+moves to the new one on its own once the vault is locked and the popup closed.
 
 On Hyprland, bind it and float it:
 
@@ -63,12 +76,13 @@ change anything, write `~/.config/agentum-passwords/config.json` (Mac:
   "mode": "system",
   "lock_after_minutes": 30,
   "clear_clipboard_seconds": 30,
-  "hotkey": "Cmd+Shift+;"
+  "hotkey": "Cmd+Shift+;",
+  "touch_id": true
 }
 ```
 
-Every key is optional. `theme` is Agentum's look (`glance` or `studio`), `mode` is `system`,
-`light` or `dark`, `hotkey` is the Mac's shortcut. Backups and the recently used list are in
+Every key is optional. `theme` is Agentum's look (`glance` or `studio`) and `mode` is `system`,
+`light` or `dark`; both follow Agentum when unset. `hotkey` is the Mac's shortcut. Backups and the recently used list are in
 `~/.local/state/agentum-passwords` (Mac: the settings folder).
 
 `agentum-passwords --lock` locks it, `--quit` stops it, `--hidden` starts it without a window.
@@ -77,6 +91,6 @@ Every key is optional. `theme` is Agentum's look (`glance` or `studio`), `mode` 
 
 - `src/vault.rs`: opening, searching and saving the `.kdbx` ([keepass-rs](https://github.com/sseemayer/keepass-rs)).
 - `src/app.rs`: the popup. `src/look.rs`: Agentum's colours (from `agentum/crates/agentum-web/style/looks.json`) and fonts.
-- `src/shared.rs`: what outlives a window (the unlocked vault, clipboard, idle lock). `src/platform.rs`: showing and hiding.
+- `src/shared.rs`: what outlives a window (the unlocked vault, clipboard, idle lock, updates). `src/platform.rs`: showing and hiding, and Touch ID.
 - `examples/demo_vault.rs`: a vault of made-up entries, for trying it out and for screenshots.
 - `fonts/`: JetBrains Mono and Geist (SIL Open Font License).

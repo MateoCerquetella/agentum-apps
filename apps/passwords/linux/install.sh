@@ -30,8 +30,8 @@ sed "s|^Exec=agentum-passwords|Exec=$BIN_DIR/agentum-passwords|" "$ROOT/linux/ag
     >"$DESKTOP_DIR/agentum-passwords.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
 
-# A running copy keeps the old code (and the vault unlocked) until it's stopped; an update leaves
-# it be, a fresh install restarts it.
+# An update leaves a running copy (and its unlocked vault) be: it moves to the new binary on its
+# own once it's locked and closed. A fresh install restarts it.
 if [ -z "${AGENTUM_PASSWORDS_UPDATE:-}" ]; then
     "$BIN_DIR/agentum-passwords" --quit 2>/dev/null || true
 fi

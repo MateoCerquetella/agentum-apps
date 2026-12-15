@@ -35,6 +35,10 @@ pub struct Config {
     /// your compositor instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    /// macOS: unlock with Touch ID (default on). The master password goes in your login Keychain
+    /// once you've typed it, as Agentum Notes does for locked notes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touch_id: Option<bool>,
 }
 
 fn expand(p: &str) -> PathBuf {
@@ -131,6 +135,46 @@ pub fn find_vault() -> Option<PathBuf> {
     None
 }
 
+/// How the master password came: typed, or from the Keychain after Touch ID.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Typed,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    TouchId,
+}
+
+/// The binary this process started from, and which file it was then: an update swaps a new one
+/// in, and the app moves to it once it's locked and closed (as Agentum Notes does).
+static EXE: LazyLock<Option<(PathBuf, FileId)>> = LazyLock::new(|| {
+    let exe = std::env::current_exe().ok()?;
+    let id = exe_id(&exe)?;
+    Some((exe, id))
+});
+
+/// Device, inode and modification time: a swapped-in file differs in one.
+type FileId = (u64, u64, i64);
+
+fn exe_id(p: &std::path::Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.dev(), m.ino(), m.mtime()))
+}
+
+/// A newer binary sits where this one started from, and it runs.
+fn updated() -> Option<PathBuf> {
+    let (exe, was) = EXE.as_ref()?;
+    if exe_id(exe)? == *was {
+        return None;
+    }
+    let out = std::process::Command::new(exe)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    (out.status.success() && out.stdout.starts_with(b"agentum-passwords")).then(|| exe.clone())
+}
+
 #[derive(Clone, Debug)]
 pub enum Status {
     Busy(String),
@@ -153,6 +197,8 @@ pub struct Shared {
     pub ctx: Mutex<Option<egui::Context>>,
     clip: Mutex<Option<arboard::Clipboard>>,
     clip_secret: Mutex<Option<(Zeroizing<String>, Instant)>>,
+    prompting: AtomicBool,
+    merging: AtomicBool,
 }
 
 fn now_secs() -> u64 {
@@ -183,6 +229,8 @@ impl Shared {
             ctx: Mutex::new(None),
             clip: Mutex::new(None),
             clip_secret: Mutex::new(None),
+            prompting: AtomicBool::new(false),
+            merging: AtomicBool::new(false),
         })
     }
 
@@ -279,17 +327,75 @@ impl Shared {
         self.focused.load(Ordering::SeqCst)
     }
 
+    /// Touch ID's prompt is up (it takes the focus; the popup stays open meanwhile).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn set_prompting(&self, on: bool) {
+        self.prompting.store(on, Ordering::SeqCst);
+        self.repaint();
+    }
+
+    pub fn prompting(&self) -> bool {
+        self.prompting.load(Ordering::SeqCst)
+    }
+
     /// Opens the vault on another thread (key derivation takes about a second).
-    pub fn unlock(self: &Arc<Self>, path: PathBuf, key: Key) {
+    pub fn unlock(self: &Arc<Self>, path: PathBuf, key: Key, via: Via) {
         self.say(Status::Busy("Unlocking…".into()));
         let me = self.clone();
-        std::thread::spawn(move || match Vault::open(path, key) {
+        #[cfg(target_os = "macos")]
+        let typed = (via == Via::Typed).then(|| key.password.clone());
+        std::thread::spawn(move || match Vault::open(path.clone(), key) {
             Ok(v) => {
                 me.set_vault(Some(v));
                 me.touch();
                 me.quiet();
+                #[cfg(target_os = "macos")]
+                if let Some(pw) = typed {
+                    crate::platform::touch::remember(&path, &pw);
+                }
+                me.merge_conflicts();
+            }
+            Err(e) if via == Via::TouchId && e == "Wrong password" => {
+                #[cfg(target_os = "macos")]
+                crate::platform::touch::forget(&path);
+                me.say(Status::Error(
+                    "The password Touch ID had no longer opens it: type it once".into(),
+                ));
             }
             Err(e) => me.say(Status::Error(e)),
+        });
+    }
+
+    /// Merges Syncthing's conflict copies of the vault, if any, in the background.
+    pub fn merge_conflicts(self: &Arc<Self>) {
+        let Some(mut copy) = self
+            .vault
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|v| !v.conflicts().is_empty())
+        else {
+            return;
+        };
+        if self.merging.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            match copy.merge_conflicts(&state_dir().join("backups")) {
+                Ok(0) => {}
+                Ok(n) => {
+                    if me.vault.lock().unwrap().is_some() {
+                        me.set_vault(Some(copy));
+                    }
+                    let what = if n == 1 { "copy" } else { "copies" };
+                    me.say(Status::Info(format!(
+                        "Merged Syncthing's conflict {what} into the vault"
+                    )));
+                }
+                Err(e) => me.say(Status::Error(e)),
+            }
+            me.merging.store(false, Ordering::SeqCst);
         });
     }
 
@@ -403,13 +509,27 @@ impl Shared {
         );
     }
 
-    /// Once a second: clear a due clipboard, and lock a vault that sat idle too long.
+    /// Once a second: clear a due clipboard, and lock a vault that sat idle too long. Once a
+    /// minute: move to an updated binary when nothing would be lost (locked and closed).
     pub fn start_timers(self: &Arc<Self>) {
+        LazyLock::force(&EXE);
         let me = self.clone();
         std::thread::spawn(move || {
+            let mut tick = 0u64;
             loop {
                 std::thread::sleep(Duration::from_secs(1));
+                tick += 1;
                 me.clear_clipboard(false);
+                if tick.is_multiple_of(60)
+                    && !me.visible.load(Ordering::SeqCst)
+                    && me.vault.lock().unwrap().is_none()
+                    && me.clip_secret.lock().unwrap().is_none()
+                    && let Some(exe) = updated()
+                {
+                    use std::os::unix::process::CommandExt;
+                    let err = std::process::Command::new(&exe).arg("--hidden").exec();
+                    eprintln!("agentum-passwords: couldn't start the update: {err}");
+                }
                 let minutes = config().lock_after_minutes.unwrap_or(30);
                 let idle = me.last_activity.lock().unwrap().elapsed();
                 if minutes > 0
