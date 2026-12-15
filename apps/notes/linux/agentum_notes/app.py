@@ -392,6 +392,32 @@ def installed_release() -> str:
 
 RUNNING_RELEASE = installed_release()
 
+# The Update button runs what the hourly updater runs (`sh -s notes --update`), now. The script is
+# saved first, so a failed download is an error and not an empty script that "succeeds".
+UPDATE_SCRIPT = (
+    'f=$(mktemp) || exit 1; '
+    'curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh -o "$f" '
+    '|| { rm -f "$f"; echo "Agentum apps install: couldn\'t reach GitHub" >&2; exit 1; }; '
+    'sh "$f" notes --update; s=$?; rm -f "$f"; exit $s'
+)
+
+
+def run_update() -> dict:
+    """Install the newest release if there is one. Running stays what this process is; `installed`
+    is what's on disk now (a newer one means: restart to use it)."""
+    try:
+        done = subprocess.run(["/bin/sh", "-c", UPDATE_SCRIPT], capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("The update took too long; the hourly updater tries again.") from error
+    output = (done.stdout + done.stderr).strip()
+    if output:
+        print("agentum-notes: update:", output, file=sys.stderr, flush=True)
+    if done.returncode != 0:
+        last = output.splitlines()[-1] if output else f"the installer failed ({done.returncode})"
+        last = last.removeprefix("Agentum apps install: ").rstrip(".")
+        raise RuntimeError(last[:1].upper() + last[1:] + ".")
+    return {"running": RUNNING_RELEASE, "installed": installed_release()}
+
 
 def _hub_fetch(args: dict) -> dict:
     if not HUB:
@@ -677,6 +703,24 @@ class NotesApp(Gtk.Application):
         os.execv(str(launcher), [str(launcher), "--hidden"])
         return False
 
+    def restart_now(self) -> bool:
+        """The Update button's Restart: into the installed release now, back in the Notes window
+        if it was open. Hiding the windows first makes their pages save."""
+        launcher = ROOT / "bin" / "agentum-notes"
+        if not launcher.exists():
+            return False
+        notes_open = any(p.kind == NOTES and p.window is not None and p.window.get_visible() for p in self.panes)
+        if self.window and self.window.get_visible():
+            self.save_geometry()
+        self._emit("hiding", {})
+        self.hide_notes()
+        if self.window:
+            self.window.hide()
+        argv = [str(launcher), "--notes" if notes_open else "--hidden"]
+        print(f"agentum-notes: restarting into {installed_release()} (was {RUNNING_RELEASE or 'unknown'})", file=sys.stderr, flush=True)
+        GLib.timeout_add(600, lambda: os.execv(argv[0], argv))
+        return False
+
     def _check_update_soon(self) -> None:
         # After a hide: give the page a moment to save, then see whether an update is waiting.
         GLib.timeout_add_seconds(5, lambda: (self._restart_if_updated(), False)[1])
@@ -770,6 +814,10 @@ class NotesApp(Gtk.Application):
             if mid is not None:
                 threading.Thread(target=self._fetch, args=(pane, mid, args), daemon=True).start()
             return
+        if cmd == "update":
+            if mid is not None:
+                threading.Thread(target=self._update, args=(pane, mid), daemon=True).start()
+            return
         try:
             ok, out = True, self._dispatch(cmd, args, pane)
         except Exception as error:  # noqa: BLE001
@@ -780,6 +828,13 @@ class NotesApp(Gtk.Application):
     def _fetch(self, pane: Pane, mid: int, args: dict) -> None:
         try:
             ok, out = True, _hub_fetch(args)
+        except Exception as error:  # noqa: BLE001
+            ok, out = False, str(error)
+        GLib.idle_add(self._resolve, pane, mid, ok, out)
+
+    def _update(self, pane: Pane, mid: int) -> None:
+        try:
+            ok, out = True, run_update()
         except Exception as error:  # noqa: BLE001
             ok, out = False, str(error)
         GLib.idle_add(self._resolve, pane, mid, ok, out)
@@ -870,6 +925,13 @@ class NotesApp(Gtk.Application):
             return True
         if cmd == "quit":
             GLib.idle_add(lambda: (self.quit_soon(), False)[1])
+            return True
+        if cmd == "version":
+            return {"running": RUNNING_RELEASE, "installed": installed_release()}
+        if cmd == "restart":
+            if not (ROOT / "bin" / "agentum-notes").exists():
+                raise RuntimeError("This copy can't restart itself; quit and open Agentum Notes.")
+            GLib.idle_add(self.restart_now)
             return True
         if cmd == "hub":
             return {"enabled": HUB is not None, "origin": (HUB or {}).get("origin", "")}
