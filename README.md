@@ -7,6 +7,7 @@ include them. Agentum shows them on its **Plugins** page, with the install comma
 | App | What it does | How it syncs into Agentum |
 | --- | --- | --- |
 | [Agentum Notes](apps/notes) | Agentum's Notes app, native on macOS and Linux, with a floating Quick Note on a global shortcut | Notes through the hub's device API; offline first |
+| [Agentum Passwords](apps/passwords) | Your KeePass vault (`.kdbx`) in a popup on a shortcut, native Rust | Nothing to sync with Agentum: it reads the vault file your devices already sync |
 | [Floatnote](apps/floatnote) | The previous Tauri Floatnote app (still available) | Notes through the hub's device API (Syncthing optional); preferences too |
 
 ## Screenshots
@@ -19,6 +20,7 @@ On a Mac (Apple Silicon or Intel) or an x86_64 Linux machine, paste in a termina
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s notes
+curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s passwords
 ```
 
 It takes the app's newest build, checks it against the release's `SHA256SUMS`, installs it

@@ -9,3 +9,6 @@ node_modules/
 /apps/floatnote/gen/
 /apps/floatnote/target/
 /apps/notes/release
+/apps/passwords/target/
+/apps/passwords/release
+/apps/passwords/macos/Agentum Passwords.app/
