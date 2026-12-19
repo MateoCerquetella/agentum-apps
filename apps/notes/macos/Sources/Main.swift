@@ -867,6 +867,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let runningRelease = installedRelease()
     var updateTimer: Timer?
     var restarting = false
+    /// Links that started the app: they arrive before applicationDidFinishLaunching.
+    var pendingLinks: [URL] = []
 
     var appearanceValue: String { appearancePref.rawValue }
 
@@ -891,8 +893,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
         NSLog("agentum-notes: launch release=\(runningRelease) hidden=\(startedHidden) appearance=\(appearancePref.rawValue) frame=\(panel.frame) visible=\(panel.isVisible)")
         // The floating panel starts hidden; the hotkey shows it. A normal launch
-        // opens the Notes window, the login item (--hidden) does not.
-        if !startedHidden { showNotes() }
+        // opens the Notes window, the login item (--hidden) and a link do not.
+        if !startedHidden && pendingLinks.isEmpty { showNotes() }
+        pendingLinks.forEach(openLink)
+        pendingLinks = []
     }
 
     // MARK: Main menu
@@ -1330,13 +1334,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     /// Agentum's "Open desktop app": show the quick note, and tell the hub it opened so the page
     /// says so (only when the link came from this app's hub).
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme?.lowercased() == linkScheme && url.host == "open" {
-            NSLog("agentum-notes: opened from Agentum")
-            showWindow()
-            guard let ticket = launchTicket(url, hub: device.hub) else { continue }
-            hubFetch(["method": "POST", "path": "/api/floatnote-device/launch", "body": ["ticket": ticket]]) { ok, out in
-                NSLog("agentum-notes: launch confirmed ok=\(ok) \(out)")
-            }
+        let links = urls.filter { $0.scheme?.lowercased() == linkScheme && $0.host == "open" }
+        // A link that starts the app comes before applicationDidFinishLaunching, with no window yet.
+        guard panel != nil else {
+            pendingLinks += links
+            return
+        }
+        links.forEach(openLink)
+    }
+
+    func openLink(_ url: URL) {
+        NSLog("agentum-notes: opened from Agentum")
+        showWindow()
+        guard let ticket = launchTicket(url, hub: device.hub) else { return }
+        hubFetch(["method": "POST", "path": "/api/floatnote-device/launch", "body": ["ticket": ticket]]) { ok, out in
+            NSLog("agentum-notes: launch confirmed ok=\(ok) \(out)")
         }
     }
 
