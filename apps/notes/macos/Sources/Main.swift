@@ -66,6 +66,29 @@ func loadDevice() -> DeviceConfig {
 
 let device = loadDevice()
 
+/// Agentum's "Open desktop app" opens `agentum-notes://open?origin=…&ticket=…`.
+let linkScheme = "agentum-notes"
+
+/// An origin as a browser writes it (`location.origin`): scheme://host, and the port unless it's the default.
+func webOrigin(_ url: URL) -> String? {
+    guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+    let defaultPort = ["https": 443, "http": 80][scheme]
+    let port = url.port.flatMap { $0 == defaultPort ? nil : $0 }
+    return "\(scheme)://\(host)" + (port.map { ":\($0)" } ?? "")
+}
+
+/// The launch ticket in an `agentum-notes://open` link, when the page that sent it is this app's
+/// hub: the confirmation carries the device key, so it only ever goes there.
+func launchTicket(_ link: URL, hub: HubConfig?) -> String? {
+    guard link.scheme?.lowercased() == linkScheme, link.host == "open", let hub,
+          let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems,
+          let origin = items.first(where: { $0.name == "origin" })?.value.flatMap(URL.init(string:)),
+          let ticket = items.first(where: { $0.name == "ticket" })?.value,
+          ticket.count == 32, ticket.allSatisfy(\.isHexDigit),
+          let hubOrigin = webOrigin(hub.origin), webOrigin(origin) == hubOrigin else { return nil }
+    return ticket
+}
+
 let notesDir: URL = {
     for key in ["AGENTUM_NOTES_DIR", "MOTE_DIR", "FLOATNOTE_DIR"] {
         if let path = ProcessInfo.processInfo.environment[key], !path.isEmpty {
@@ -1304,6 +1327,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         emitWhenReady("open", payload, to: .float)
     }
 
+    /// Agentum's "Open desktop app": show the quick note, and tell the hub it opened so the page
+    /// says so (only when the link came from this app's hub).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme?.lowercased() == linkScheme && url.host == "open" {
+            NSLog("agentum-notes: opened from Agentum")
+            showWindow()
+            guard let ticket = launchTicket(url, hub: device.hub) else { continue }
+            hubFetch(["method": "POST", "path": "/api/floatnote-device/launch", "body": ["ticket": ticket]]) { ok, out in
+                NSLog("agentum-notes: launch confirmed ok=\(ok) \(out)")
+            }
+        }
+    }
+
     func becameReady(_ surface: Surface) {
         if surface == .notes {
             notesReady = true
@@ -1701,6 +1737,18 @@ func runSelfTest() -> Int32 {
     check(titleOf("# Hello\n\nworld") == "Hello", "title of heading")
     check(titleOf("- [ ] a task") == "a task", "title of checklist")
     check(subtitleOf("# Hello\n\nsecond line") == "second line", "subtitle")
+
+    let hub = HubConfig(origin: URL(string: "https://dash.example.org/")!, key: "k", ca: nil)
+    let ticket = "0123456789abcdef0123456789ABCDEF"
+    func link(_ query: String) -> URL { URL(string: "agentum-notes://open?\(query)")! }
+    check(launchTicket(link("origin=https://dash.example.org&ticket=\(ticket)"), hub: hub) == ticket, "link from the hub gives its ticket")
+    check(launchTicket(link("origin=https%3A%2F%2Fdash.example.org&ticket=\(ticket)"), hub: hub) == ticket, "an encoded origin too (URLSearchParams encodes it)")
+    check(launchTicket(link("origin=https://DASH.example.org:443&ticket=\(ticket)"), hub: hub) == ticket, "origins compare as a browser writes them")
+    check(launchTicket(link("origin=https://evil.example&ticket=\(ticket)"), hub: hub) == nil, "link from another site gives no ticket")
+    check(launchTicket(link("origin=https://dash.example.org:8443&ticket=\(ticket)"), hub: hub) == nil, "another port is another site")
+    check(launchTicket(link("origin=https://dash.example.org&ticket=short"), hub: hub) == nil, "a malformed ticket is refused")
+    check(launchTicket(link("origin=https://dash.example.org&ticket=\(ticket)"), hub: nil) == nil, "no hub, no ticket")
+    check(launchTicket(URL(string: "agentum-notes://other?origin=https://dash.example.org&ticket=\(ticket)")!, hub: hub) == nil, "only the open link")
 
     let web = URL(fileURLWithPath: "/Applications/Agentum Notes.app/Contents/Resources/web", isDirectory: true)
     check(allowedPage(web.appendingPathComponent("index.html")), "floating page may load")

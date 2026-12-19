@@ -31,6 +31,10 @@ older draft as its own `… conflict …` note. The **Sync** button at the top o
 the Notes list syncs now (every note both ways, and Agentum's theme) and says
 why when it can't. Without a hub, point Syncthing at the same folder.
 
+**Open desktop app** on Agentum's Quick note page opens the Quick Note here (the
+app handles `agentum-notes://open` links) and tells the page it opened, when the
+app is connected to that Agentum.
+
 Notes can be locked with the notes password, as in Apple Notes (the padlock in
 the editor's toolbar). The note is encrypted in its `.md` file, and only the
 title stays readable. On a Mac with Touch ID, the app keeps the password in the

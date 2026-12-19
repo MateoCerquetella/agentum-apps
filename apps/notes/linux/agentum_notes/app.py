@@ -543,6 +543,48 @@ def _hub_fetch(args: dict, hub: dict | None = None) -> dict:
         return {"status": error.code, "body": body}
 
 
+# Agentum's "Open desktop app" opens `agentum-notes://open?origin=…&ticket=…`.
+LINK_SCHEME = "agentum-notes"
+
+
+def web_origin(url: str) -> str:
+    """An origin as a browser writes it (`location.origin`): scheme://host, and the port unless it's the default."""
+    parts = urllib.parse.urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        return ""
+    if not parts.hostname:
+        return ""
+    default = {"https": 443, "http": 80}.get(scheme)
+    return f"{scheme}://{parts.hostname}" + (f":{port}" if port and port != default else "")
+
+
+def launch_ticket(link: str, hub: dict | None) -> str | None:
+    """The launch ticket in an `agentum-notes://open` link, when the page that sent it is this app's
+    hub: the confirmation carries the device key, so it only ever goes there."""
+    parts = urllib.parse.urlsplit(link)
+    if parts.scheme.lower() != LINK_SCHEME or parts.netloc != "open" or not hub:
+        return None
+    query = urllib.parse.parse_qs(parts.query)
+    origin = (query.get("origin") or [""])[0]
+    ticket = (query.get("ticket") or [""])[0]
+    hub_origin = web_origin(str(hub.get("origin", "")))
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", ticket) or not hub_origin or web_origin(origin) != hub_origin:
+        return None
+    return ticket
+
+
+def confirm_launch(ticket: str) -> None:
+    """Tell the hub the app opened, so Agentum's page says so."""
+    try:
+        out = _hub_fetch({"method": "POST", "path": "/api/floatnote-device/launch", "body": {"ticket": ticket}})
+        print(f"agentum-notes: launch confirmed ({out.get('status')})", file=sys.stderr)
+    except Exception as error:  # noqa: BLE001
+        print(f"agentum-notes: launch not confirmed: {error}", file=sys.stderr)
+
+
 # --- app ---------------------------------------------------------------------
 
 FLOAT, NOTES = "float", "notes"
@@ -619,6 +661,14 @@ class NotesApp(Gtk.Application):
         first = self.window is None
         if first:
             self._build()
+        # Agentum's "Open desktop app" (the desktop entry passes --notes too): the quick note.
+        link = next((arg for arg in args if arg.lower().startswith(LINK_SCHEME + ":")), None)
+        if link:
+            self.show()
+            ticket = launch_ticket(link, HUB)
+            if ticket:
+                threading.Thread(target=confirm_launch, args=(ticket,), daemon=True).start()
+            return 0
         # The service and login item pass --hidden (--background from Mote's).
         if "--hidden" in args or "--background" in args:
             if first:

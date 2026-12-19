@@ -48,6 +48,10 @@ sed "s|^Exec=agentum-notes|Exec=$BIN_DIR/agentum-notes|" "$ROOT/packaging/agentu
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
 fi
+# Agentum's "Open desktop app" link (agentum-notes://open) opens the Quick Note.
+if command -v xdg-mime >/dev/null 2>&1; then
+    xdg-mime default agentum-notes.desktop x-scheme-handler/agentum-notes >/dev/null 2>&1 || true
+fi
 
 cp "$ROOT/data/agentum-notes.service" "$UNIT_DIR/agentum-notes.service"
 if command -v systemctl >/dev/null 2>&1; then

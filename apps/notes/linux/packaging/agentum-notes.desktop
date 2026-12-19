@@ -3,12 +3,14 @@ Type=Application
 Name=Agentum Notes
 GenericName=Notes
 Comment=Markdown notes from Agentum, with a floating Quick Note
-Exec=agentum-notes --notes
+Exec=agentum-notes --notes %u
 Icon=agentum-notes
 Terminal=false
 Categories=Utility;TextEditor;
 Keywords=markdown;memo;quick note;
 StartupWMClass=agentum-notes
+# Agentum's "Open desktop app" link: it opens the Quick Note.
+MimeType=x-scheme-handler/agentum-notes;
 Actions=quick-note;
 
 [Desktop Action quick-note]
