@@ -1,5 +1,7 @@
 # Agentum Passwords
 
+![Agentum Passwords: the vault's entries, searched as you type](docs/screenshot.png)
+
 Your KeePass vault (`.kdbx`) in a popup on a shortcut, the way Agentum Notes' Quick Note opens:
 press the key, type a few letters, Enter, and the password is on the clipboard. Native Rust
 (egui), one small binary for Linux and the Mac, in Agentum's look (Glance or Studio, light or
