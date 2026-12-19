@@ -1,6 +1,8 @@
 # Agentum Notes
 
-![Agentum Notes: the Quick Note floating on the desktop](docs/screenshot.png)
+![Agentum Notes: the Notes window, with the list of notes and one open](docs/notes.png)
+
+<img src="docs/quick-note.png" alt="Agentum Notes: the Quick Note, floating on Cmd+Shift+'" width="360">
 
 Agentum's Notes app for the Mac and Linux: a Notes window laid out like Apple
 Notes (the list, and the note as rich text), and a floating quick note on a

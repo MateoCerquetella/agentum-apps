@@ -3,9 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s notes
 #   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s passwords
-#   curl -fsSL https://raw.githubusercontent.com/MateoCerquetella/agentum-apps/main/install.sh | sh -s floatnote
 #
-# `sh -s notes` installs Agentum Notes (it was Mote; `sh -s mote` still works and installs it too).
+# `sh -s notes` installs Agentum Notes (it was Mote; `sh -s mote` still works and installs it too, as
+# does `sh -s floatnote`: the old Floatnote app is Agentum Notes' Quick Note now).
 # Works from any shell (fish included: the pipe runs it in sh). Run it again to update.
 # Agentum Passwords (your KeePass vault in a popup) updates itself the same way, and keeps running
 # the old copy (with the vault unlocked) until it's next started.
@@ -30,21 +30,20 @@ if [ "$app" = mote ]; then
     say "Mote is now Agentum Notes: installing that (sh -s notes)."
     app=notes
 fi
+if [ "$app" = floatnote ]; then
+    say "Floatnote is now Agentum Notes' Quick Note: installing Agentum Notes (sh -s notes)."
+    app=notes
+fi
 case "$app" in
 notes)
     name="Agentum Notes" mac_file=Agentum-Notes-macos-universal.dmg
-    linux_file=Agentum-Notes-linux-x86_64.tar.gz bin=agentum-notes scheme=''
-    start_args=--hidden toggle=agentum-notes-toggle category=Utility
+    linux_file=Agentum-Notes-linux-x86_64.tar.gz bin=agentum-notes
+    start_args=--hidden toggle=agentum-notes-toggle
     ;;
 passwords)
     name="Agentum Passwords" mac_file=Agentum-Passwords-macos-universal.dmg
-    linux_file=Agentum-Passwords-linux-x86_64.tar.gz bin=agentum-passwords scheme=''
-    start_args=--hidden toggle='' category=Utility
-    ;;
-floatnote)
-    name="Agentum Floatnote" mac_file=Agentum-Floatnote-macos-universal.dmg
-    linux_file=Agentum-Floatnote-linux-x86_64.AppImage bin=agentum-floatnote scheme=agentum-floatnote
-    start_args=--hidden toggle=agentum-floatnote-toggle category=Office
+    linux_file=Agentum-Passwords-linux-x86_64.tar.gz bin=agentum-passwords
+    start_args=--hidden
     ;;
 eardrop)
     # The Eardrop app is gone: meetings live in Agentum, recorded by a small recorder.
@@ -52,7 +51,7 @@ eardrop)
     say "with it: Agentum → Settings → Integrations → Meetings recorder has the commands to install it."
     exit 0
     ;;
-*) die "which app? sh -s notes, sh -s passwords, or sh -s floatnote" ;;
+*) die "which app? sh -s notes or sh -s passwords" ;;
 esac
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agentum-apps.XXXXXX")
@@ -72,7 +71,6 @@ for build in $(tr -d '\000' <"$tmp/refs" | grep -o "refs/tags/$app-[0-9][0-9]*" 
 done
 [ -n "$tag" ] || die "no $app release yet"
 if [ -n "$update" ]; then
-    case "$app" in notes | passwords) ;; *) die "--update is for Agentum Notes and Agentum Passwords" ;; esac
     installed=
     case "$(uname -s)" in
     Darwin)
@@ -222,8 +220,6 @@ Darwin)
                 "$d/$name.app/Contents/MacOS/$bin" --quit >/dev/null 2>&1 || true
             done
         fi
-    else
-        osascript -e "tell application \"$name\" to quit" >/dev/null 2>&1 || true
     fi
     mnt="$tmp/mnt"
     mkdir "$mnt"
@@ -315,9 +311,6 @@ EOF
         say "$name is installed in $dest and running. Cmd+Shift+\\ opens it."
         exit 0
     fi
-    open "$dest/$name.app"
-    say "$name is installed in $dest and running."
-    [ "$app" = floatnote ] && say "Press Cmd+Shift+' in any app."
     ;;
 Linux)
     if [ "$app" = notes ]; then
@@ -421,55 +414,6 @@ EOF
         fi
         exit 0
     fi
-    [ "$(uname -m)" = x86_64 ] || die "built for x86_64 Linux only so far (this is $(uname -m))"
-    bindir=$HOME/.local/bin
-    apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
-    mkdir -p "$bindir" "$apps"
-    say "Downloading $name for Linux..."
-    fetch "$linux_file"
-    verify "$linux_file"
-    pkill -f "$bindir/$bin.AppImage" >/dev/null 2>&1 || true
-    install -m755 "$tmp/$linux_file" "$bindir/$bin.AppImage"
-    # Without FUSE 2 an AppImage can't mount itself; it then runs extracted.
-    fuse=
-    if ! { /sbin/ldconfig -p 2>/dev/null || ldconfig -p 2>/dev/null; } | grep -q 'libfuse\.so\.2'; then
-        fuse='export APPIMAGE_EXTRACT_AND_RUN=1'
-    fi
-    cat >"$bindir/$bin" <<EOF
-#!/bin/sh
-$fuse
-exec "$bindir/$bin.AppImage" "\$@"
-EOF
-    chmod 755 "$bindir/$bin"
-    if [ -n "$toggle" ]; then
-        fetch "$toggle"
-        verify "$toggle"
-        sed "s|\"\${1:-$bin}\"|\"\${1:-$bindir/$bin}\"|" "$tmp/$toggle" >"$bindir/$toggle"
-        chmod 755 "$bindir/$toggle"
-    fi
-    cat >"$apps/$bin.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=$name
-Exec=$bindir/$bin %u
-Categories=$category;
-Terminal=false
-MimeType=x-scheme-handler/$scheme;
-EOF
-    xdg-mime default "$bin.desktop" "x-scheme-handler/$scheme" >/dev/null 2>&1 || true
-    update-desktop-database "$apps" >/dev/null 2>&1 || true
-    # shellcheck disable=SC2086 # start_args is empty or one flag
-    (nohup "$bindir/$bin" $start_args >/dev/null 2>&1 &)
-    say "$name is installed in $bindir and running."
-    if [ "$app" = floatnote ]; then
-        if [ -n "${WAYLAND_DISPLAY:-}" ]; then
-            say "On Wayland your compositor owns the shortcut. For Hyprland, add:"
-            say "  hl.bind(\"CTRL + SHIFT + apostrophe\", hl.dsp.exec_cmd(\"$bindir/$toggle\"))"
-        else
-            say "Press Ctrl+Shift+' in any app."
-        fi
-    fi
-    case ":$PATH:" in *":$bindir:"*) ;; *) say "Add $bindir to your PATH to run $bin from a terminal." ;; esac
     ;;
 *)
     die "these apps run on macOS and Linux"
