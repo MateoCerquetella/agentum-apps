@@ -37,6 +37,27 @@ connected to), and **updates** that wait until nothing would be lost.
 - **Agentum's look:** with Agentum Notes connected to Agentum, the popup follows Agentum's theme
   and light or dark (it remembers the last one offline). `theme` and `mode` in the settings win.
 
+## Bring in from Notes
+
+Passwords, PINs and documents written down in Agentum Notes, moved to the vault in one go:
+**Ctrl/Cmd+I**, or `agentum-passwords --notes` (**Bring in from Notes** in the launcher's menu).
+
+- It reads the notes folder on this computer, and asks for your notes password once if some are
+  locked. Nothing is sent anywhere and no AI reads them.
+- What it finds is a table: title, user, password, site and the rest, one row per account. It
+  reads `user: …` / `clave: …` lines, tables, and `Netflix - me@x.com - …`, in English and
+  Spanish. Every cell can be corrected, and **See the note** shows the original next to it.
+- Ticked rows go to the vault, unticked ones stay in the note. Everything in a locked note starts
+  ticked; in the others, only what looks private does. What you leave in a locked note stays there
+  as plain text, and the table says so.
+- **Move to the vault** saves one entry per account, and one per note for the text without one, in
+  the group **From Notes**, tagged with the note's name so a search finds them by it. What the vault
+  already has isn't added twice. Only after the saved vault was opened again and checked do the
+  notes change: shortened, or deleted when nothing but the title is left (not into Recently
+  Deleted). A note that changed meanwhile is left alone.
+- The notes as they were go into the vault too, as **Notes before the move**. Delete that entry
+  once you've checked the rest, and empty Recently Deleted in Notes of older copies.
+
 ## Install
 
 ```sh
@@ -88,11 +109,12 @@ Every key is optional. `theme` is Agentum's look (`glance` or `studio`) and `mod
 `light` or `dark`; both follow Agentum when unset. `hotkey` is the Mac's shortcut. Backups and the recently used list are in
 `~/.local/state/agentum-passwords` (Mac: the settings folder).
 
-`agentum-passwords --lock` locks it, `--quit` stops it, `--hidden` starts it without a window.
+`agentum-passwords --notes` opens Bring in from Notes, `--lock` locks it, `--quit` stops it, `--hidden` starts it without a window.
 
 ## Layout
 
 - `src/vault.rs`: opening, searching and saving the `.kdbx` ([keepass-rs](https://github.com/sseemayer/keepass-rs)).
+- `src/notes.rs`: Agentum Notes' files, locked ones too, read into rows. `src/bring.rs`: the table.
 - `src/app.rs`: the popup. `src/look.rs`: Agentum's colours (from `agentum/crates/agentum-web/style/looks.json`) and fonts.
 - `src/shared.rs`: what outlives a window (the unlocked vault, clipboard, idle lock, updates). `src/platform.rs`: showing and hiding, and Touch ID.
 - `examples/demo_vault.rs`: a vault of made-up entries, for trying it out and for screenshots.

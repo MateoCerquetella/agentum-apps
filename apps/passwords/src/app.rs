@@ -1,5 +1,6 @@
 //! The popup: unlock, search, copy, read an entry, add or change one. Keyboard first, like the
 //! Quick Note: the search field always has the keys, Enter copies the password and closes.
+use crate::bring::{self, Bring};
 use crate::look::{self, Palette};
 use crate::shared::{Shared, Status, Via};
 use crate::vault::{self, Draft, Item, Key};
@@ -15,6 +16,7 @@ enum Screen {
     List,
     Entry(EntryId),
     Edit(Box<Form>),
+    Bring(Box<Bring>),
 }
 
 struct Form {
@@ -41,6 +43,8 @@ pub struct App {
     opened: Instant,
     closing: bool,
     hide_sent: bool,
+    /// The window has the notes table's size.
+    wide: bool,
     /// Frames painted since the window was made (eframe shows it after the first).
     frames: u64,
     /// macOS: Touch ID can open the vault, and whether this show already asked.
@@ -49,7 +53,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(shared: Arc<Shared>) -> App {
+    pub fn new(shared: Arc<Shared>, wide: bool) -> App {
         let mut app = App {
             shared,
             screen: Screen::List,
@@ -67,6 +71,7 @@ impl App {
             opened: Instant::now(),
             closing: false,
             hide_sent: false,
+            wide,
             frames: 0,
             touch_ready: false,
             touch_tried: false,
@@ -128,10 +133,60 @@ impl App {
         self.reveal = None;
         self.master = Zeroizing::new(String::new());
         forget_secret_fields(ctx);
-        self.screen = Screen::List;
+        // The notes table is there again on the next open, until the vault locks.
+        if let Screen::Bring(b) = std::mem::replace(&mut self.screen, Screen::List)
+            && !b.over()
+        {
+            *self.shared.bringing.lock().unwrap() = Some(b);
+        }
         self.closing = true;
         self.hide_sent = false;
         ctx.request_repaint();
+    }
+
+    /// Shows the notes table once it's asked for (Ctrl+I, `--notes`). It needs a wider window: a
+    /// Mac's grows, Linux makes a new one.
+    fn take_bring(&mut self, ctx: &egui::Context) {
+        let mut asked = self.shared.bringing.lock().unwrap();
+        if asked.is_none() {
+            return;
+        }
+        if matches!(self.screen, Screen::Bring(_)) {
+            *asked = None;
+        } else if self.wide || cfg!(target_os = "macos") {
+            self.screen = Screen::Bring(asked.take().unwrap());
+            drop(asked);
+            self.widen(ctx, true);
+        } else {
+            drop(asked);
+            self.shared.reopen();
+            self.close(ctx);
+        }
+    }
+
+    fn widen(&mut self, ctx: &egui::Context, wide: bool) {
+        if self.wide == wide || !cfg!(target_os = "macos") {
+            return;
+        }
+        self.wide = wide;
+        let size: egui::Vec2 = if wide { bring::SIZE } else { crate::SIZE }.into();
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        if let Some(screen) = ctx.input(|i| i.viewport().monitor_size) {
+            let at = ((screen - size) / 2.0).to_pos2();
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
+        }
+    }
+
+    fn bring(&mut self, ui: &mut Ui, p: &Palette) {
+        let ctx = ui.ctx().clone();
+        let Screen::Bring(b) = &mut self.screen else {
+            return;
+        };
+        if b.show(ui, p, &self.shared) {
+            // Left on purpose: nothing to come back to.
+            self.screen = Screen::List;
+            self.close(&ctx);
+        }
     }
 
     fn palette(ctx: &egui::Context) -> Palette {
@@ -240,6 +295,7 @@ impl App {
                 password: v.password(id).unwrap_or_default(),
                 url: i.url.clone(),
                 notes: i.notes.clone(),
+                tags: Vec::new(),
             },
             None => Draft {
                 group: groups.first().map(|g| g.0),
@@ -320,6 +376,7 @@ impl eframe::App for App {
         }
         self.shared.set_focused(focused == Some(true));
         if cfg!(target_os = "macos")
+            && !matches!(self.screen, Screen::Bring(_))
             && self.was_focused
             && focused == Some(false)
             && self.opened.elapsed() > Duration::from_millis(300)
@@ -337,6 +394,14 @@ impl eframe::App for App {
         let unlocked = self.shared.vault.lock().unwrap().is_some();
         if !unlocked {
             self.screen = Screen::List;
+        } else {
+            self.take_bring(&ctx);
+            if self.closing {
+                return;
+            }
+        }
+        if !matches!(self.screen, Screen::Bring(_)) {
+            self.widen(&ctx, false);
         }
         egui::CentralPanel::default()
             .frame(
@@ -364,6 +429,7 @@ impl eframe::App for App {
                             self.entry(ui, &p, id)
                         }
                         Screen::Edit(_) => self.form(ui, &p),
+                        Screen::Bring(_) => self.bring(ui, &p),
                     }
                 }
             });
@@ -376,7 +442,7 @@ impl eframe::App for App {
 
 // --- pieces -------------------------------------------------------------------------------------
 
-fn footer(ui: &mut Ui, p: &Palette, shared: &Shared, hints: &str) {
+pub fn footer(ui: &mut Ui, p: &Palette, shared: &Shared, hints: &str) {
     let rect = ui.available_rect_before_wrap();
     let y = rect.bottom() - 30.0;
     ui.painter()
@@ -397,7 +463,7 @@ fn footer(ui: &mut Ui, p: &Palette, shared: &Shared, hints: &str) {
     );
 }
 
-fn key_label(k: &str) -> String {
+pub fn key_label(k: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("⌘{k}")
     } else {
@@ -406,7 +472,7 @@ fn key_label(k: &str) -> String {
 }
 
 /// A text button with no box: the aside's actions.
-fn action(ui: &mut Ui, p: &Palette, label: &str, keys: &str) -> bool {
+pub fn action(ui: &mut Ui, p: &Palette, label: &str, keys: &str) -> bool {
     let r = ui.add(
         egui::Label::new(RichText::new(label).color(p.primary).size(14.0)).sense(Sense::click()),
     );
@@ -424,17 +490,15 @@ fn action(ui: &mut Ui, p: &Palette, label: &str, keys: &str) -> bool {
 /// A text field keeps its own undo history: drop it for the fields that held a password, so no
 /// copy outlives the field.
 fn forget_secret_fields(ctx: &egui::Context) {
-    for id in ["master", "pw-field"] {
-        ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(egui::Id::unique(id)));
-    }
+    ctx.data_mut(|d| d.remove_by_type::<egui::text_edit::TextEditState>());
 }
 
 /// Focus goes to a field before it's drawn, so the keys typed right after a switch land in it.
-fn focus_now(ui: &Ui, id: &str) {
+pub fn focus_now(ui: &Ui, id: &str) {
     ui.memory_mut(|m| m.request_focus(egui::Id::unique(id)));
 }
 
-fn big_field<'a>(
+pub fn big_field<'a>(
     text: &'a mut dyn egui::TextBuffer,
     hint: &str,
     p: &Palette,
@@ -528,6 +592,11 @@ impl App {
                 i.consume_key(Modifiers::NONE, K::Escape),
             )
         });
+        if ctx.input_mut(|i| i.consume_key(CMD, K::I)) {
+            self.shared.ask_bring();
+            ctx.request_repaint();
+            return;
+        }
         let (c_user, c_url, c_new, c_edit, c_lock) = ctx.input_mut(|i| {
             (
                 i.consume_key(CMD, K::B),
@@ -747,9 +816,10 @@ impl App {
             }
         }
         let hints = format!(
-            "Enter copies the password · {} user name · Tab details · {} new",
+            "Enter copies · {} user name · Tab details · {} new · {} from Notes",
             key_label("B"),
-            key_label("N")
+            key_label("N"),
+            key_label("I")
         );
         footer(ui, p, &self.shared, &hints);
     }
