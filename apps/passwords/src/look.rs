@@ -1,6 +1,6 @@
-//! Agentum's look (Glance or Studio, light or dark) as egui colours, from the same `looks.json`
-//! Agentum Notes and the recorder's live box read. Which look: the one Agentum is set to
-//! (Settings → Appearance), asked from the hub Agentum Notes is connected to, unless the settings
+//! Agentum's looks (light or dark, and a font) for egui, from the same `looks.json` and `fonts.json`
+//! Agentum Notes and the recorder's live box read. Which look: this computer's (picked in Agentum Notes, or in Agentum's
+//! Settings → Appearance), asked from the hub Agentum Notes is connected to, unless the settings
 //! file picks one.
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Theme, Visuals,
@@ -17,6 +17,21 @@ static LOOKS: LazyLock<Value> = LazyLock::new(|| {
     ))
     .expect("looks.json")
 });
+static FONTS: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../agentum/crates/agentum-web/style/fonts.json"
+    ))
+    .expect("fonts.json")
+});
+
+/// What the popup wears: a look's id, "system", "light" or "dark", and a font's id ("" is the
+/// look's own).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Look {
+    pub theme: String,
+    pub mode: String,
+    pub font: String,
+}
 
 /// The colours one look and scheme give, by Agentum's names.
 #[derive(Clone, Copy)]
@@ -41,9 +56,42 @@ fn hex(v: &Value) -> Color32 {
     Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
 }
 
+/// The looks.json id for `name`: Glance when it isn't there (a look that's gone, a typo).
 pub fn theme_name(name: &str) -> &'static str {
-    if name == "studio" { "studio" } else { "glance" }
+    LOOKS
+        .as_object()
+        .and_then(|l| l.get_key_value(name))
+        .filter(|(_, look)| look.is_object())
+        .map_or("glance", |(id, _)| id)
 }
+
+/// The font to draw with, as the web app picks it: the first of `font`'s stack (the look's own
+/// without one) that comes with the app. The system's own is Inter here.
+fn font_file(theme: &str, font: &str) -> (&'static str, &'static [u8]) {
+    let stack = FONTS[font]["font"]
+        .as_str()
+        .or_else(|| LOOKS[theme_name(theme)]["font"].as_str())
+        .unwrap_or_default();
+    stack
+        .split(',')
+        .find_map(|name| match name.trim().trim_matches('\'') {
+            "JetBrains Mono" => Some(("JetBrains Mono", JETBRAINS)),
+            "Geist Mono Variable" => Some((
+                "Geist Mono",
+                include_bytes!("../fonts/GeistMono-Regular.ttf") as &[u8],
+            )),
+            "Inter" => Some((
+                "Inter",
+                include_bytes!("../fonts/Inter-Regular.ttf") as &[u8],
+            )),
+            "Geist Variable" => Some(GEIST),
+            _ => None,
+        })
+        .unwrap_or(GEIST)
+}
+
+const JETBRAINS: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular.ttf");
+const GEIST: (&str, &[u8]) = ("Geist", include_bytes!("../fonts/Geist-Regular.ttf"));
 
 pub fn palette(theme: &str, scheme: Theme) -> Palette {
     let t = &LOOKS[theme_name(theme)][if scheme == Theme::Dark {
@@ -118,25 +166,16 @@ fn visuals(theme: &str, scheme: Theme) -> Visuals {
     v
 }
 
-/// Sets the look's font and colours on `ctx`. `mode` is "light", "dark" or "system".
-pub fn apply(ctx: &egui::Context, theme: &str, mode: &str) {
+/// Sets the look's font and colours on `ctx`.
+pub fn apply(ctx: &egui::Context, Look { theme, mode, font }: &Look) {
     let mut fonts = FontDefinitions::default();
-    let (name, bytes): (&str, &'static [u8]) = if theme_name(theme) == "studio" {
-        ("Geist", include_bytes!("../fonts/Geist-Regular.ttf"))
-    } else {
-        (
-            "JetBrains Mono",
-            include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
-        )
-    };
+    let (name, bytes) = font_file(theme, font);
     fonts
         .font_data
         .insert(name.into(), Arc::new(FontData::from_static(bytes)));
     fonts.font_data.insert(
         "JetBrains Mono".into(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../fonts/JetBrainsMono-Regular.ttf"
-        ))),
+        Arc::new(FontData::from_static(JETBRAINS)),
     );
     fonts
         .families
@@ -152,7 +191,7 @@ pub fn apply(ctx: &egui::Context, theme: &str, mode: &str) {
 
     ctx.set_visuals_of(Theme::Dark, visuals(theme, Theme::Dark));
     ctx.set_visuals_of(Theme::Light, visuals(theme, Theme::Light));
-    let pref = match mode {
+    let pref = match mode.as_str() {
         "light" => egui::ThemePreference::Light,
         "dark" => egui::ThemePreference::Dark,
         _ => match linux_scheme() {
@@ -191,7 +230,7 @@ fn linux_scheme() -> Option<Theme> {
 // --- Agentum's look, from the hub -------------------------------------------------------------
 
 /// The last look Agentum answered with (kept for the next start, so it opens in it offline).
-static HUB: LazyLock<Mutex<Option<(String, String)>>> = LazyLock::new(|| {
+static HUB: LazyLock<Mutex<Option<Look>>> = LazyLock::new(|| {
     let cached = std::fs::read_to_string(cache_file()).ok();
     Mutex::new(cached.and_then(|s| parse(&s)))
 });
@@ -202,40 +241,50 @@ fn cache_file() -> PathBuf {
     crate::shared::state_dir().join("look.json")
 }
 
-fn parse(json: &str) -> Option<(String, String)> {
+fn parse(json: &str) -> Option<Look> {
     let v: Value = serde_json::from_str(json).ok()?;
-    let theme = v["theme"]
-        .as_str()
-        .filter(|t| matches!(*t, "glance" | "studio"))?;
+    let theme = v["theme"].as_str().filter(|t| theme_name(t) == *t)?;
     let mode = v["mode"]
         .as_str()
         .filter(|m| matches!(*m, "system" | "light" | "dark"))?;
-    Some((theme.to_string(), mode.to_string()))
+    Some(Look {
+        theme: theme.to_string(),
+        mode: mode.to_string(),
+        font: font_name(v["font"].as_str().unwrap_or_default()).to_string(),
+    })
 }
 
-/// The look to draw: the settings file's theme and mode when it sets them, else Agentum's, else
-/// Glance in the system's light or dark.
-pub fn current() -> (String, String) {
+/// `font` if it's one of fonts.json's, else "": the look's own.
+fn font_name(font: &str) -> &str {
+    if FONTS[font].is_object() { font } else { "" }
+}
+
+/// The look to draw: the settings file's theme, mode and font when it sets them, else this
+/// computer's, else Glance in the system's light or dark.
+pub fn current() -> Look {
     let cfg = crate::shared::config();
-    let hub = HUB.lock().unwrap().clone();
-    let theme = cfg.theme.or_else(|| hub.as_ref().map(|h| h.0.clone()));
-    let mode = cfg.mode.or_else(|| hub.map(|h| h.1));
-    (
-        theme.unwrap_or_else(|| "glance".into()),
-        mode.unwrap_or_else(|| "system".into()),
-    )
+    let hub = HUB.lock().unwrap().clone().unwrap_or_else(|| Look {
+        theme: "glance".into(),
+        mode: "system".into(),
+        font: String::new(),
+    });
+    Look {
+        theme: cfg.theme.unwrap_or(hub.theme),
+        mode: cfg.mode.unwrap_or(hub.mode),
+        font: cfg.font.unwrap_or(hub.font),
+    }
 }
 
-/// Agentum's look changed since the window last applied it.
+/// This computer's look changed since the window last applied it.
 pub fn take_changed() -> bool {
     CHANGED.swap(false, Ordering::SeqCst)
 }
 
-/// Asks Agentum for its look in the background, at most once a minute (each open asks).
+/// Asks Agentum for this computer's look in the background (each open asks, but not twice in a row).
 pub fn refresh(shared: Arc<crate::shared::Shared>) {
     {
         let mut asked = ASKED.lock().unwrap();
-        if asked.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+        if asked.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return;
         }
         *asked = Some(Instant::now());
@@ -263,11 +312,39 @@ fn ask_hub() -> Option<String> {
     let hub = &device["hub"];
     let origin = hub["origin"].as_str()?.trim_end_matches('/');
     let key = hub["key"].as_str().filter(|k| !k.is_empty())?;
-    let url = format!("{origin}/api/floatnote-device/look");
+    let os = if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    };
+    let url = format!(
+        "{origin}/api/floatnote-device/look?machine={}&os={os}",
+        computer()
+    );
     let ca = hub["ca"].as_str().map(Path::new).filter(|p| p.is_file());
     // The hub's own CA first (a home hub's certificate), then the system's (a public one).
     ca.and_then(|ca| curl(&url, key, Some(ca)))
         .or_else(|| curl(&url, key, None))
+}
+
+/// This computer's name, as Agentum Notes says it: the hub keeps a look for each.
+fn computer() -> String {
+    let name = if cfg!(target_os = "macos") {
+        // Not `hostname`: a Mac's follows the network it's on.
+        std::process::Command::new("scutil")
+            .args(["--get", "LocalHostName"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+            .ok()
+    } else {
+        std::fs::read_to_string("/proc/sys/kernel/hostname").ok()
+    };
+    // Host names are letters, digits and dashes: nothing to escape in the address.
+    name.unwrap_or_default()
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
+        .collect()
 }
 
 fn curl(url: &str, key: &str, ca: Option<&Path>) -> Option<String> {
@@ -312,12 +389,90 @@ mod tests {
     }
 
     #[test]
+    fn every_look_of_agentums_draws() {
+        let ids: Vec<&str> = LOOKS
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|k| *k != "_")
+            .collect();
+        for id in ["glance", "studio", "lavender", "ember", "forest", "notes"] {
+            assert!(ids.contains(&id), "{id}");
+        }
+        for id in ids {
+            assert_eq!(theme_name(id), id);
+            let (light, dark) = (palette(id, Theme::Light), palette(id, Theme::Dark));
+            assert_ne!(light.bg, dark.bg, "{id}");
+            let grey = Color32::from_rgb(0x88, 0x88, 0x88);
+            for p in [light, dark] {
+                assert!(p.bg != grey && p.hl != grey && p.on_primary != grey, "{id}");
+            }
+        }
+        assert_eq!(theme_name("_"), "glance");
+        assert!(!computer().is_empty());
+    }
+
+    #[test]
+    fn every_font_is_here() {
+        let name = |theme, font| font_file(theme, font).0;
+        assert_eq!(name("forest", ""), "JetBrains Mono");
+        assert_eq!(name("ember", ""), "Geist");
+        assert_eq!(name("notes", ""), "Inter");
+        assert_eq!(name("forest", "nope"), "JetBrains Mono");
+        for (id, file) in [
+            ("geist", "Geist"),
+            ("inter", "Inter"),
+            ("system", "Inter"),
+            ("jetbrains", "JetBrains Mono"),
+            ("geist-mono", "Geist Mono"),
+        ] {
+            assert_eq!(font_name(id), id);
+            assert_eq!(name("forest", id), file);
+            assert_eq!(name("ember", id), file);
+        }
+        // One more in fonts.json (besides its note) needs its file here.
+        assert_eq!(FONTS.as_object().unwrap().len(), 6);
+        // egui takes every one of them (it panics on a font it can't read).
+        for id in FONTS.as_object().unwrap().keys() {
+            let ctx = egui::Context::default();
+            apply(
+                &ctx,
+                &Look {
+                    theme: "ember".into(),
+                    mode: "dark".into(),
+                    font: id.clone(),
+                },
+            );
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.label("Contraseña · ⌘");
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn reads_agentums_answer() {
+        let look = |theme: &str, mode: &str, font: &str| {
+            Some(Look {
+                theme: theme.into(),
+                mode: mode.into(),
+                font: font.into(),
+            })
+        };
         assert_eq!(
             parse(r#"{"theme":"studio","mode":"dark"}"#),
-            Some(("studio".into(), "dark".into()))
+            look("studio", "dark", "")
         );
-        assert_eq!(parse(r#"{"theme":"neon","mode":"dark"}"#), None);
+        assert_eq!(
+            parse(r#"{"theme":"lavender","mode":"system","font":"inter"}"#),
+            look("lavender", "system", "inter")
+        );
+        assert_eq!(
+            parse(r#"{"theme":"ember","mode":"dark","font":"comic"}"#),
+            look("ember", "dark", "")
+        );
+        assert_eq!(parse(r#"{"theme":"monokai","mode":"dark"}"#), None);
         assert_eq!(parse("<html>"), None);
     }
 }

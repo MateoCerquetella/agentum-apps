@@ -299,7 +299,14 @@ pub mod touch {
                 )),
                 None => {}
             }
-            super::mac::on_main(super::mac::activate);
+            // The prompt had the keys: the popup's field takes them back.
+            let shared = me.clone();
+            super::mac::on_main(move || {
+                super::mac::activate();
+                if let Some(ctx) = shared.ctx.lock().unwrap().as_ref() {
+                    ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Focus);
+                }
+            });
         });
         let ctx = unsafe { LAContext::new() };
         // The popup has its own password field: no "Use Password…" button on the prompt.

@@ -2,13 +2,13 @@
 
 Your KeePass vault (`.kdbx`) in a popup on a shortcut, the way Agentum Notes' Quick Note opens:
 press the key, type a few letters, Enter, and the password is on the clipboard. Native Rust
-(egui), one small binary for Linux and the Mac, in Agentum's look (Glance or Studio, light or
+(egui), one small binary for Linux and the Mac, in Agentum's look (its colours, light or
 dark, its font). It reads and writes the same file as KeePassXC and KeePassium, so it syncs the
 way your vault already does (Syncthing, say).
 
 What it shares with Agentum Notes: the same kind of shortcut popup, **Touch ID** on a Mac,
-**Agentum's look** (the one set in Agentum's Settings → Appearance, asked from the hub Notes is
-connected to), and **updates** that wait until nothing would be lost.
+**Agentum's look** (the one this computer has, asked from the hub Notes is connected to), and
+**updates** that wait until nothing would be lost.
 
 - **Shortcut:** `agentum-passwords` opens the popup, or closes it. On Linux your compositor owns
   the key (see Hyprland below); on a Mac the app registers **Cmd+Shift+\\** (Notes has
@@ -34,8 +34,11 @@ connected to), and **updates** that wait until nothing would be lost.
 - **Touch ID (Mac):** once you've typed the master password, it's kept in your login Keychain
   and the popup asks for your fingerprint instead. After an update the Mac may want the password
   typed once more. `"touch_id": false` turns it off.
-- **Agentum's look:** with Agentum Notes connected to Agentum, the popup follows Agentum's theme
-  and light or dark (it remembers the last one offline). `theme` and `mode` in the settings win.
+- **Locked:** the master password goes in the same field as the search, so opening it and typing
+  always works; Enter unlocks, and the field is the search.
+- **Agentum's look:** with Agentum Notes connected to Agentum, the popup wears this computer's
+  look and font, picked in Notes or in Agentum's Settings → Appearance (it remembers the last ones
+  offline). Other computers keep theirs. `theme`, `mode` and `font` in the settings win.
 
 ## Install
 
@@ -77,6 +80,7 @@ change anything, write `~/.config/agentum-passwords/config.json` (Mac:
   "keyfile": "~/keys/vault.keyx",
   "theme": "glance",
   "mode": "system",
+  "font": "inter",
   "lock_after_minutes": 30,
   "clear_clipboard_seconds": 30,
   "hotkey": "Cmd+Shift+\\",
@@ -84,8 +88,10 @@ change anything, write `~/.config/agentum-passwords/config.json` (Mac:
 }
 ```
 
-Every key is optional. `theme` is Agentum's look (`glance` or `studio`) and `mode` is `system`,
-`light` or `dark`; both follow Agentum when unset. `hotkey` is the Mac's shortcut. Backups and the recently used list are in
+Every key is optional. `theme` is one of Agentum's looks (`glance`, `studio`, `lavender`, `ember`,
+`forest` or `notes`), `mode` is `system`, `light` or `dark`, and `font` is `geist`, `inter`, `system`,
+`jetbrains` or `geist-mono` instead of the look's own; all three follow this computer's look when unset.
+`hotkey` is the Mac's shortcut. Backups and the recently used list are in
 `~/.local/state/agentum-passwords` (Mac: the settings folder).
 
 `agentum-passwords --lock` locks it, `--quit` stops it, `--hidden` starts it without a window.

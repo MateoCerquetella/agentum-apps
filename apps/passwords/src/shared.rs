@@ -19,12 +19,15 @@ pub struct Config {
     /// A key file, for a vault that uses one besides (or instead of) the password.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keyfile: Option<String>,
-    /// Agentum's look: "glance" (the default) or "studio".
+    /// Agentum's look: "glance" (the default), "studio", "ember", …
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
     /// "system" (the default), "light" or "dark".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// A font instead of the look's own: "geist", "inter", "system", "jetbrains" or "geist-mono".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
     /// Lock after this many idle minutes (default 30; 0 never locks on its own).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lock_after_minutes: Option<u64>,
