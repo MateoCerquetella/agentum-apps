@@ -1752,7 +1752,8 @@ func runSelfTest() -> Int32 {
         }
         try deleteNote(id)
         _ = try CommandDispatch.run("purge", ["id": id], app: nil)
-        check(listDeleted().isEmpty && !fm.fileExists(atPath: try notePath(id).path), "delete for good empties the bin")
+        check(listDeleted().isEmpty, "delete for good empties the bin")
+        check(!fm.fileExists(atPath: try notePath(id).path), "delete for good doesn't bring the note back")
         try "back".write(to: try notePath(id), atomically: true, encoding: .utf8)
 
         let empty = try createNote()
