@@ -2,6 +2,10 @@
 //!
 //!   agentum-passwords            opens the popup, or closes it (bind this to a key)
 //!   agentum-passwords --show     opens it
+//!   agentum-passwords --notes    opens it on Bring in from Notes
+//!   agentum-passwords --move-notes [--dry-run]
+//!                                the same move with no window, for a computer you aren't at: the
+//!                                vault's password and the notes password on stdin, a line each
 //!   agentum-passwords --lock     locks the vault
 //!   agentum-passwords --hidden   starts without a window (login)
 //!   agentum-passwords --quit     stops it
@@ -9,7 +13,9 @@
 //! The first run stays up in the background so the vault stays unlocked between opens; later
 //! runs only tell it what to do over a local socket and exit.
 mod app;
+mod bring;
 mod look;
+mod notes;
 mod platform;
 mod shared;
 mod vault;
@@ -64,6 +70,7 @@ fn main() {
     let cmd = match arg.as_str() {
         "" => "toggle",
         "--show" => "show",
+        "--notes" => "notes",
         "--lock" => "lock",
         "--quit" => "quit",
         "--hidden" => "noop",
@@ -71,8 +78,21 @@ fn main() {
             println!("agentum-passwords {}", env!("CARGO_PKG_VERSION"));
             return;
         }
+        "--move-notes" => {
+            let dry = std::env::args().nth(2).as_deref() == Some("--dry-run");
+            match bring::headless(dry) {
+                Ok(said) => println!("{said}"),
+                Err(e) => {
+                    eprintln!("agentum-passwords: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         _ => {
-            eprintln!("usage: agentum-passwords [--show | --lock | --hidden | --quit]");
+            eprintln!(
+                "usage: agentum-passwords [--show | --notes | --move-notes | --lock | --hidden | --quit]"
+            );
             std::process::exit(2);
         }
     };
@@ -98,6 +118,9 @@ fn main() {
         }
     };
     let shared = Shared::new();
+    if cmd == "notes" {
+        shared.ask_bring();
+    }
     shared.start_timers();
     let (tx, rx) = std::sync::mpsc::channel::<Cmd>();
     listen(listener, shared.clone(), tx.clone());
@@ -124,10 +147,13 @@ fn listen(listener: UnixListener, shared: Arc<Shared>, tx: std::sync::mpsc::Send
 #[cfg(not(target_os = "macos"))]
 fn handle(cmd: &str, shared: &Arc<Shared>, tx: &std::sync::mpsc::Sender<Cmd>) {
     let visible = shared.visible.load(Ordering::SeqCst);
+    if cmd == "notes" {
+        shared.ask_bring();
+    }
     match cmd {
         "toggle" if visible && shared.focused() => shared.request_close(),
-        "toggle" | "show" if visible => platform::focus(shared),
-        "toggle" | "show" => {
+        "toggle" | "show" | "notes" if visible => platform::focus(shared),
+        "toggle" | "show" | "notes" => {
             let _ = tx.send(Cmd::Show);
         }
         "lock" => shared.lock(),
@@ -152,17 +178,23 @@ fn handle(cmd: &str, shared: &Arc<Shared>, tx: &std::sync::mpsc::Sender<Cmd>) {
     match cmd {
         "toggle" => platform::mac::on_main(move || platform::mac::toggle(&me)),
         "show" => platform::mac::on_main(move || platform::mac::show(&me)),
+        "notes" => {
+            shared.ask_bring();
+            platform::mac::on_main(move || platform::mac::show(&me))
+        }
         "lock" => shared.lock(),
         "quit" => platform::mac::on_main(|| std::process::exit(0)),
         _ => {}
     }
 }
 
-fn options() -> eframe::NativeOptions {
+pub const SIZE: [f32; 2] = [640.0, 430.0];
+
+fn options(size: [f32; 2]) -> eframe::NativeOptions {
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Passwords")
         .with_app_id("agentum-passwords")
-        .with_inner_size([640.0, 430.0])
+        .with_inner_size(size)
         .with_min_inner_size([420.0, 300.0])
         .with_decorations(false)
         .with_always_on_top();
@@ -186,10 +218,10 @@ fn options() -> eframe::NativeOptions {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn creator(shared: Arc<Shared>) -> eframe::AppCreator<'static> {
+fn creator(shared: Arc<Shared>, wide: bool) -> eframe::AppCreator<'static> {
     Box::new(move |cc| {
         look::apply(&cc.egui_ctx, &look::current());
-        Ok(Box::new(app::App::new(shared)))
+        Ok(Box::new(app::App::new(shared, wide)))
     })
 }
 
@@ -202,16 +234,20 @@ fn run(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Cmd>, mut show: bool) 
         if show {
             shared.visible.store(true, Ordering::SeqCst);
             shared.take_close_req();
+            let wide = shared.bringing.lock().unwrap().is_some();
             if let Err(e) = eframe::run_native_ext(
                 "Passwords",
-                options(),
+                options(if wide { bring::SIZE } else { SIZE }),
                 Some(ctx.clone()),
-                creator(shared.clone()),
+                creator(shared.clone(), wide),
             ) {
                 eprintln!("agentum-passwords: can't open the window: {e}");
             }
             shared.visible.store(false, Ordering::SeqCst);
             shared.set_focused(false);
+            if shared.take_reopen() {
+                continue;
+            }
         }
         // Drain shows that piled up while the window was open.
         match rx.recv() {
@@ -231,7 +267,7 @@ fn run(shared: Arc<Shared>, rx: std::sync::mpsc::Receiver<Cmd>, mut show: bool) 
 fn run(shared: Arc<Shared>, _rx: std::sync::mpsc::Receiver<Cmd>, show: bool) {
     let ctx = eframe::egui::Context::default();
     *shared.ctx.lock().unwrap() = Some(ctx.clone());
-    let mut opts = options();
+    let mut opts = options(SIZE);
     opts.run_and_return = false;
     opts.event_loop_builder = Some(Box::new(|b| {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
@@ -251,7 +287,7 @@ fn run(shared: Arc<Shared>, _rx: std::sync::mpsc::Receiver<Cmd>, show: bool) {
             if start_hidden {
                 me.request_close();
             }
-            Ok(Box::new(app::App::new(me)))
+            Ok(Box::new(app::App::new(me, false)))
         }),
     );
     if let Err(e) = result {

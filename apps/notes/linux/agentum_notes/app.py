@@ -246,6 +246,16 @@ def list_deleted() -> list[dict]:
     return out
 
 
+def purge_note(deleted_id: str) -> None:
+    """Delete a note in Recently Deleted for good. Its name may end in " (2)", which isn't a
+    note id: only names that are in the folder count."""
+    for p in DELETED_DIR.glob("*.md"):
+        if p.stem == deleted_id and not p.name.startswith("."):
+            p.unlink()
+            return
+    raise ValueError("no such deleted note")
+
+
 def restore_note(deleted_id: str) -> str:
     if not _ID_RE.match(deleted_id) or deleted_id.startswith("."):
         raise ValueError("bad id")
@@ -993,6 +1003,9 @@ class NotesApp(Gtk.Application):
             return True
         if cmd == "deleted":
             return list_deleted()
+        if cmd == "purge":
+            purge_note(args["id"])
+            return True
         if cmd == "restore":
             return restore_note(args["id"])
         if cmd == "conflict":

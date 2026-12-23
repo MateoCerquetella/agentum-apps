@@ -273,6 +273,17 @@ func listDeleted() -> [[String: Any]] {
     return out
 }
 
+/// Deletes a note in Recently Deleted for good. Its name may end in " (2)", which isn't a note
+/// id: only names that are in the folder count.
+func purgeNote(_ deletedID: String) throws {
+    let fm = FileManager.default
+    let deletedDir = notesDir.appendingPathComponent(".deleted", isDirectory: true)
+    let names = (try? fm.contentsOfDirectory(atPath: deletedDir.path)) ?? []
+    let name = "\(deletedID).md"
+    guard names.contains(name), !name.hasPrefix(".") else { throw FloatnoteError("no such deleted note") }
+    try fm.removeItem(at: deletedDir.appendingPathComponent(name))
+}
+
 func restoreNote(_ deletedID: String) throws -> String {
     guard validID(deletedID) else { throw FloatnoteError("bad id") }
     let fm = FileManager.default
@@ -568,6 +579,10 @@ enum CommandDispatch {
             return true
         case "deleted":
             return listDeleted()
+        case "purge":
+            guard let id = args["id"] as? String else { throw FloatnoteError("missing id") }
+            try purgeNote(id)
+            return true
         case "restore":
             guard let id = args["id"] as? String else { throw FloatnoteError("missing id") }
             return try restoreNote(id)
@@ -1731,6 +1746,15 @@ func runSelfTest() -> Int32 {
         let restored = try restoreNote(id)
         check(fm.fileExists(atPath: try notePath(restored).path), "restore brings note back")
         check(!listDeleted().contains { $0["id"] as? String == id }, "deleted list is empty")
+
+        for bad in ["../\(id)", ".floatnote.lock", "", "nope"] {
+            check((try? purgeNote(bad)) == nil, "delete for good refuses \(bad)")
+        }
+        try deleteNote(id)
+        _ = try CommandDispatch.run("purge", ["id": id], app: nil)
+        check(listDeleted().isEmpty, "delete for good empties the bin")
+        check(!fm.fileExists(atPath: try notePath(id).path), "delete for good doesn't bring the note back")
+        try "back".write(to: try notePath(id), atomically: true, encoding: .utf8)
 
         let empty = try createNote()
         try deleteNote(empty)

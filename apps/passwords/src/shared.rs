@@ -1,5 +1,6 @@
 //! What outlives one window: the unlocked vault, the clipboard, the settings, and the timers that
 //! clear the clipboard and lock the vault when it sits idle.
+use crate::bring::Bring;
 use crate::vault::{Draft, Key, Vault};
 use eframe::egui;
 use keepass::db::EntryId;
@@ -44,7 +45,7 @@ pub struct Config {
     pub touch_id: Option<bool>,
 }
 
-fn expand(p: &str) -> PathBuf {
+pub fn expand(p: &str) -> PathBuf {
     match p.strip_prefix("~/") {
         Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
         None => PathBuf::from(p),
@@ -200,6 +201,9 @@ pub struct Shared {
     pub ctx: Mutex<Option<egui::Context>>,
     clip: Mutex<Option<arboard::Clipboard>>,
     clip_secret: Mutex<Option<(Zeroizing<String>, Instant)>>,
+    /// Bring in from Notes, asked for or put aside while the window is closed.
+    pub bringing: Mutex<Option<Box<Bring>>>,
+    reopen: AtomicBool,
     prompting: AtomicBool,
     merging: AtomicBool,
     drawn: AtomicBool,
@@ -233,6 +237,8 @@ impl Shared {
             ctx: Mutex::new(None),
             clip: Mutex::new(None),
             clip_secret: Mutex::new(None),
+            bringing: Mutex::new(None),
+            reopen: AtomicBool::new(false),
             prompting: AtomicBool::new(false),
             merging: AtomicBool::new(false),
             drawn: AtomicBool::new(false),
@@ -253,6 +259,31 @@ impl Shared {
         *self.vault.lock().unwrap() = v;
         self.version.fetch_add(1, Ordering::SeqCst);
         self.repaint();
+    }
+
+    /// The vault as a save left it, unless it was locked meanwhile.
+    pub fn replace(&self, v: Vault) {
+        if self.vault.lock().unwrap().is_some() {
+            self.set_vault(Some(v));
+        }
+    }
+
+    /// Opens Bring in from Notes in the next (or this) window.
+    pub fn ask_bring(&self) {
+        let mut asked = self.bringing.lock().unwrap();
+        asked.get_or_insert_with(|| Box::new(Bring::new()));
+        drop(asked);
+        self.repaint();
+    }
+
+    /// Linux: another window as soon as this one is closed.
+    pub fn reopen(&self) {
+        self.reopen.store(true, Ordering::SeqCst);
+    }
+
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub fn take_reopen(&self) -> bool {
+        self.reopen.swap(false, Ordering::SeqCst)
     }
 
     pub fn vault_path(&self) -> Option<PathBuf> {
@@ -471,6 +502,7 @@ impl Shared {
 
     pub fn lock(&self) {
         self.set_vault(None);
+        *self.bringing.lock().unwrap() = None;
         self.clear_clipboard(true);
         *self.last_query.lock().unwrap() = None;
         self.quiet();

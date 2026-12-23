@@ -69,6 +69,8 @@ pub struct Draft {
     pub password: Zeroizing<String>,
     pub url: String,
     pub notes: String,
+    /// Only for a new entry; an edit leaves its tags alone.
+    pub tags: Vec<String>,
 }
 
 fn mtime(path: &Path) -> Option<SystemTime> {
@@ -270,6 +272,64 @@ impl Vault {
         Ok(id)
     }
 
+    /// Adds `drafts` to the root's group called `group` (made if it's missing) in one checked save.
+    /// Ones the vault already has are left out. Returns how many it added.
+    pub fn add_all(
+        &mut self,
+        group: &str,
+        drafts: &[Draft],
+        backups: &Path,
+    ) -> Result<usize, String> {
+        let mut db = self.current_db()?;
+        let known = in_use(&db);
+        let mut new: Vec<&Draft> = Vec::new();
+        for d in drafts {
+            let twice = new.iter().any(|n| has(std::slice::from_ref(n), d));
+            if !twice && !has(&known, d) {
+                new.push(d);
+            }
+        }
+        if new.is_empty() {
+            return Ok(0);
+        }
+        let expect = count_entries(&db) + new.len();
+        let bin = db.recycle_bin().map(|g| g.id());
+        let found = db
+            .root()
+            .groups()
+            .find(|g| g.name == group && Some(g.id()) != bin)
+            .map(|g| g.id());
+        let gid = found.unwrap_or_else(|| {
+            let mut root = db.root_mut();
+            let mut made = root.add_group();
+            made.name = group.into();
+            made.id()
+        });
+        for d in &new {
+            let d = Draft {
+                id: None,
+                group: Some(gid),
+                ..(*d).clone()
+            };
+            apply(&mut db, &d)?;
+        }
+        self.write(&db, backups, |check| {
+            let saved = in_use(check);
+            if count_entries(check) != expect || !new.iter().all(|d| has(&saved, d)) {
+                return Err(
+                    "The saved file didn't read back the same; the vault is unchanged".to_string(),
+                );
+            }
+            Ok(())
+        })?;
+        Ok(new.len())
+    }
+
+    /// The vault has this account already: its user and password, under the same title or site.
+    pub fn knows(&self, d: &Draft) -> bool {
+        has(&in_use(&self.db), d)
+    }
+
     /// Syncthing's copies from an edit made on two computers at once, next to the vault:
     /// `passwords.sync-conflict-20261215-101010-ABCD123.kdbx`.
     pub fn conflicts(&self) -> Vec<PathBuf> {
@@ -397,6 +457,41 @@ fn stash(path: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Every entry outside the recycle bin.
+fn in_use(db: &Database) -> Vec<Draft> {
+    let bin = db.recycle_bin().map(|g| g.id());
+    let mut out = Vec::new();
+    let mut stack = vec![db.root().id()];
+    while let Some(group) = stack.pop().and_then(|id| db.group(id)) {
+        for e in group.entries() {
+            let get = |k: &str| e.get(k).unwrap_or_default().to_string();
+            out.push(Draft {
+                title: get(fields::TITLE),
+                user: get(fields::USERNAME),
+                password: Zeroizing::new(e.get_password().unwrap_or_default().to_string()),
+                url: get(fields::URL),
+                notes: get(fields::NOTES),
+                ..Draft::default()
+            });
+        }
+        stack.extend(group.groups().map(|g| g.id()).filter(|g| Some(*g) != bin));
+    }
+    out
+}
+
+/// `d` is among `entries`. Many sites share a user and a password, so the title or the site has to
+/// match too; and what its notes say has to be there.
+fn has(entries: &[Draft], d: &Draft) -> bool {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let site = |d: &Draft| host(&d.url).map(|h| h.trim_start_matches("www.").to_lowercase());
+    entries.iter().any(|e| {
+        *e.password == *d.password
+            && same(&e.user, &d.user)
+            && (same(&e.title, &d.title) || site(d).is_some() && site(e) == site(d))
+            && e.notes.contains(&d.notes)
+    })
+}
+
 fn count_entries(db: &Database) -> usize {
     let mut n = 0;
     let mut stack = vec![db.root().id()];
@@ -449,6 +544,7 @@ fn apply(db: &mut Database, d: &Draft) -> Result<EntryId, String> {
             e.set_protected(fields::PASSWORD, d.password.to_string());
             e.set_unprotected(fields::URL, d.url.clone());
             e.set_unprotected(fields::NOTES, d.notes.clone());
+            e.tags = d.tags.clone();
             Ok(id)
         }
     }
@@ -720,6 +816,51 @@ pub mod tests {
     }
 
     #[test]
+    fn adds_many_at_once_and_skips_what_it_has() {
+        let dir = tempdir();
+        let path = fixture(&dir, "pw");
+        let backups = dir.join("backups");
+        let mut v = Vault::open(path.clone(), key("pw")).unwrap();
+        let draft = |title: &str, user: &str, pw: &str, notes: &str| Draft {
+            tags: vec!["Northwind Bank".into()],
+            title: title.into(),
+            user: user.into(),
+            password: Zeroizing::new(pw.into()),
+            notes: notes.into(),
+            ..Draft::default()
+        };
+        let all = [
+            draft("github", "Octo", "gh-secret", ""), // there already
+            draft("GitLab", "octo", "gh-secret", ""), // same password, another site
+            draft("GitHub", "octo", "gh-secret", "a new line"),
+            draft("Text", "", "", " a <b> & \"c\"\n\n\tñandú 🔑 ]]>\n"),
+        ];
+        assert!(v.knows(&all[0]) && !v.knows(&all[1]) && !v.knows(&all[2]));
+        assert_eq!(v.add_all("From Notes", &all, &backups).unwrap(), 3);
+        assert_eq!(
+            v.add_all("From Notes", &all, &backups).unwrap(),
+            0,
+            "again: nothing new"
+        );
+        assert_eq!(
+            fs::read_dir(&backups).unwrap().count(),
+            1,
+            "one save, one backup"
+        );
+        let again = Vault::open(path, key("pw")).unwrap();
+        assert_eq!(again.items.len(), 6);
+        let groups = again.groups();
+        assert_eq!(groups.iter().filter(|g| g.1 == "From Notes").count(), 1);
+        let text = again.items.iter().find(|i| i.title == "Text").unwrap();
+        assert_eq!(
+            (text.group.as_str(), &text.notes),
+            ("From Notes", &all[3].notes)
+        );
+        // Found by the note it came from.
+        assert_eq!(search(&again.items, "northwind", &HashMap::new()).len(), 3);
+    }
+
+    #[test]
     fn an_edit_made_elsewhere_is_kept() {
         let dir = tempdir();
         let path = fixture(&dir, "pw");
@@ -831,6 +972,7 @@ pub mod tests {
             password: Zeroizing::new("first-changed".into()),
             url: first.url,
             notes: first.notes,
+            ..Draft::default()
         };
         v.save(&edit, &path.with_extension("backups")).unwrap();
         let new = Draft {
