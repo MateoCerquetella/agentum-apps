@@ -138,6 +138,21 @@ impl Note {
     }
 }
 
+/// Notes' own bin, in the notes folder.
+pub const BIN: &str = ".deleted";
+
+impl Note {
+    /// Deletes this note's file in Recently Deleted for good, if it still says what was read.
+    pub fn erase(&self, dir: &Path) -> Result<(), String> {
+        let _lock = lock(dir)?;
+        let path = dir.join(BIN).join(format!("{}.md", self.id));
+        match fs::read_to_string(&path) {
+            Ok(now) if now == *self.raw => fs::remove_file(&path).map_err(|e| e.to_string()),
+            _ => Err("it changed meanwhile".into()),
+        }
+    }
+}
+
 /// The lock Agentum's own writers take on the notes folder.
 fn lock(dir: &Path) -> Result<File, String> {
     let file = File::options()

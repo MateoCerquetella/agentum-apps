@@ -3,6 +3,9 @@
 //!   agentum-passwords            opens the popup, or closes it (bind this to a key)
 //!   agentum-passwords --show     opens it
 //!   agentum-passwords --notes    opens it on Bring in from Notes
+//!   agentum-passwords --move-notes [--dry-run]
+//!                                the same move with no window, for a computer you aren't at: the
+//!                                vault's password and the notes password on stdin, a line each
 //!   agentum-passwords --lock     locks the vault
 //!   agentum-passwords --hidden   starts without a window (login)
 //!   agentum-passwords --quit     stops it
@@ -75,8 +78,21 @@ fn main() {
             println!("agentum-passwords {}", env!("CARGO_PKG_VERSION"));
             return;
         }
+        "--move-notes" => {
+            let dry = std::env::args().nth(2).as_deref() == Some("--dry-run");
+            match bring::headless(dry) {
+                Ok(said) => println!("{said}"),
+                Err(e) => {
+                    eprintln!("agentum-passwords: {e}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
         _ => {
-            eprintln!("usage: agentum-passwords [--show | --notes | --lock | --hidden | --quit]");
+            eprintln!(
+                "usage: agentum-passwords [--show | --notes | --move-notes | --lock | --hidden | --quit]"
+            );
             std::process::exit(2);
         }
     };
@@ -204,8 +220,7 @@ fn options(size: [f32; 2]) -> eframe::NativeOptions {
 #[cfg(not(target_os = "macos"))]
 fn creator(shared: Arc<Shared>, wide: bool) -> eframe::AppCreator<'static> {
     Box::new(move |cc| {
-        let (theme, mode) = look::current();
-        look::apply(&cc.egui_ctx, &theme, &mode);
+        look::apply(&cc.egui_ctx, &look::current());
         Ok(Box::new(app::App::new(shared, wide)))
     })
 }
@@ -268,8 +283,7 @@ fn run(shared: Arc<Shared>, _rx: std::sync::mpsc::Receiver<Cmd>, show: bool) {
         Box::new(move |cc| {
             platform::mac::register_hotkey(me.clone());
             platform::mac::watch_unhide(me.clone());
-            let (theme, mode) = look::current();
-            look::apply(&cc.egui_ctx, &theme, &mode);
+            look::apply(&cc.egui_ctx, &look::current());
             if start_hidden {
                 me.request_close();
             }

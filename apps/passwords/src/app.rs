@@ -12,6 +12,14 @@ use zeroize::Zeroizing;
 
 const CMD: Modifiers = Modifiers::COMMAND;
 
+/// Around the field at the top: the search, or the master password while the vault is locked.
+const FIELD_MARGIN: egui::Margin = egui::Margin {
+    left: 18,
+    right: 18,
+    top: 16,
+    bottom: 12,
+};
+
 enum Screen {
     List,
     Entry(EntryId),
@@ -315,7 +323,7 @@ impl App {
 }
 
 fn self_theme() -> String {
-    look::current().0
+    look::current().theme
 }
 
 impl eframe::App for App {
@@ -329,8 +337,7 @@ impl eframe::App for App {
             self.close(ctx);
         }
         if look::take_changed() {
-            let (theme, mode) = look::current();
-            look::apply(ctx, &theme, &mode);
+            look::apply(ctx, &look::current());
         }
         // Linux destroys the window, so there's no old frame to hide first: close right away.
         if cfg!(not(target_os = "macos")) && self.closing && !self.hide_sent {
@@ -520,21 +527,22 @@ impl App {
         }
         let path = self.shared.vault_path();
         let busy = matches!(self.shared.status_line(), Some(Status::Busy(_)));
-        ui.add_space((ui.available_height() * 0.26).max(26.0));
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
-            let found = path.as_ref().is_some_and(|p| p.exists());
+        let found = path.as_ref().is_some_and(|p| p.exists());
+        if !found {
+            ui.add_space((ui.available_height() * 0.26).max(26.0));
+        }
+        // Locked, the password goes where the search does: one field, in one place, that always has
+        // the keys, and Enter turns it into the search.
+        egui::Frame::new().inner_margin(if found { FIELD_MARGIN } else { egui::Margin::symmetric(22, 0) }).show(ui, |ui| {
             if found {
                 let name = path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                ui.label(RichText::new(name).color(p.subdue).size(13.0));
-                ui.add_space(6.0);
-                if !busy && (self.focus || ui.memory(|m| m.focused().is_none())) {
+                if !busy {
                     focus_now(ui, "master");
                     self.focus = false;
                 }
                 let field = big_field(&mut *self.master, "Master password", p).password(true).id(egui::Id::unique("master"));
                 let r = ui.add_enabled(!busy, field);
-                ui.add_space(4.0);
-                ui.painter().hline(r.rect.x_range(), r.rect.bottom() + 4.0, egui::Stroke::new(1.0, p.border));
+                ui.painter().hline(ui.max_rect().x_range().expand(f32::from(FIELD_MARGIN.left)), r.rect.bottom() + f32::from(FIELD_MARGIN.bottom) + ui.spacing().item_spacing.y, egui::Stroke::new(1.0, p.border));
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)) || ctx.input_mut(|i| i.consume_key(Modifiers::NONE, K::Enter));
                 if enter && !busy {
                     let key = Key { password: std::mem::take(&mut self.master), keyfile: crate::shared::config().keyfile_path() };
@@ -548,11 +556,12 @@ impl App {
                     self.touch_tried = true;
                     crate::platform::touch::unlock(&self.shared, path.clone().unwrap());
                 }
-                ui.add_space(14.0);
+                ui.add_space(f32::from(FIELD_MARGIN.bottom) + 20.0);
+                ui.label(RichText::new(format!("{name} is locked")).color(p.base).size(14.0));
                 let hint = if self.touch_ready {
-                    "Touch ID, or type it and Enter. Stays unlocked until it's idle for a while."
+                    "Touch ID, or type its password and Enter. Then search right here."
                 } else {
-                    "Unlocks until it's idle for a while. Enter to open."
+                    "Type its password and Enter. Then search right here."
                 };
                 ui.label(RichText::new(hint).color(p.subdue).size(12.0));
             } else {
@@ -670,12 +679,7 @@ impl App {
 
         // The search field.
         egui::Frame::new()
-            .inner_margin(egui::Margin {
-                left: 18,
-                right: 18,
-                top: 16,
-                bottom: 12,
-            })
+            .inner_margin(FIELD_MARGIN)
             .show(ui, |ui| {
                 focus_now(ui, "search");
                 self.focus = false;

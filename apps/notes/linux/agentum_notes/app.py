@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -1048,7 +1049,8 @@ class NotesApp(Gtk.Application):
             GLib.idle_add(self.restart_now)
             return True
         if cmd == "hub":
-            return {"enabled": HUB is not None, "origin": (HUB or {}).get("origin", "")}
+            # `machine`: the hub keeps a look for each computer.
+            return {"enabled": HUB is not None, "origin": (HUB or {}).get("origin", ""), "machine": socket.gethostname(), "os": "linux"}
         if cmd == "syncLoad":
             try:
                 return json.loads(SYNC_FILE.read_text())

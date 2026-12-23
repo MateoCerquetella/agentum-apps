@@ -5,10 +5,10 @@ use crate::app::{action, big_field, focus_now, footer, key_label};
 use crate::look::Palette;
 use crate::notes::{self, Note, Row, Sealed};
 use crate::shared::{Shared, Status};
-use crate::vault::Draft;
+use crate::vault::{Draft, Key, Vault};
 use eframe::egui::{self, Align, FontId, Key as K, Modifiers, RichText, Sense, Ui};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use zeroize::Zeroizing;
@@ -24,6 +24,7 @@ enum Ready {
     Moved(Vec<Note>, Result<Report, String>),
 }
 
+#[derive(Default)]
 pub struct Report {
     entries: usize,
     deleted: usize,
@@ -91,15 +92,123 @@ fn drafts(note: &Note) -> Vec<Draft> {
 
 /// The notes about to change, whole, as one more entry: whatever the table got wrong is still there.
 fn originals(notes: &[Note]) -> Draft {
+    whole(
+        "Notes before the move",
+        notes.iter().filter(|n| n.ticked() > 0),
+    )
+}
+
+fn whole<'a>(title: &str, notes: impl Iterator<Item = &'a Note>) -> Draft {
     let mut all = String::new();
-    for n in notes.iter().filter(|n| n.ticked() > 0) {
+    for n in notes {
         all.push_str(&format!("===== {} =====\n{}\n\n", n.title, n.text.trim()));
     }
     Draft {
-        title: "Notes before the move".into(),
+        title: title.into(),
         notes: all,
         ..Draft::default()
     }
+}
+
+/// Changes the notes, once the vault has what's ticked in them.
+fn settle(notes: &[Note], dir: &Path, entries: usize) -> Report {
+    let mut report = Report {
+        entries,
+        ..Report::default()
+    };
+    for n in notes.iter().filter(|n| n.ticked() > 0) {
+        match (n.settle(dir), n.rest()) {
+            (Ok(()), None) => report.deleted += 1,
+            (Ok(()), Some(_)) => report.shortened += 1,
+            (Err(e), _) => report.skipped.push((n.title.clone(), e)),
+        }
+    }
+    report
+}
+
+/// `--move-notes`: moves what the table would tick on its own, and says only how much. Recently
+/// Deleted goes into the vault too, whole, and is then emptied: old passwords may only be there.
+pub fn headless(dry: bool) -> Result<String, String> {
+    let mut lines = std::io::stdin().lines();
+    let mut line = || -> Result<Zeroizing<String>, String> {
+        let line = lines.next().and_then(Result::ok);
+        Ok(Zeroizing::new(
+            line.ok_or("two passwords go on stdin, a line each")?,
+        ))
+    };
+    let (master, password) = (line()?, line()?);
+    let path = crate::shared::find_vault().ok_or("there's no vault on this computer")?;
+    let key = Key {
+        password: master,
+        keyfile: crate::shared::config().keyfile_path(),
+    };
+    let mut vault = Vault::open(path, key)?;
+    let backups = crate::shared::state_dir().join("backups");
+    move_all(&mut vault, &backups, &notes::folder(), &password, dry)
+}
+
+fn move_all(
+    vault: &mut Vault,
+    backups: &Path,
+    dir: &Path,
+    password: &str,
+    dry: bool,
+) -> Result<String, String> {
+    let read = |dir: &Path| -> Result<(Vec<Note>, usize), String> {
+        let (mut open, sealed) = notes::load(dir)?;
+        let (more, left) = notes::unseal(sealed, password);
+        open.extend(more);
+        Ok((open, left.len()))
+    };
+    let (all, left) = read(dir)?;
+    if left > 0 {
+        let n = count(left, "note", "notes");
+        return Err(format!(
+            "the notes password doesn't open {n}; nothing was changed"
+        ));
+    }
+    let bin = dir.join(notes::BIN);
+    let (binned, shut) = if bin.is_dir() {
+        read(&bin)?
+    } else {
+        (Vec::new(), 0)
+    };
+
+    let mut drafts: Vec<Draft> = all.iter().flat_map(drafts).collect();
+    let entries = drafts.len();
+    let known = drafts.iter().filter(|d| vault.knows(d)).count();
+    if entries > 0 {
+        drafts.push(originals(&all));
+    }
+    if !binned.is_empty() {
+        drafts.push(whole("Recently deleted notes", binned.iter()));
+    }
+    let changing: Vec<&Note> = all.iter().filter(|n| n.ticked() > 0).collect();
+    let going = changing.iter().filter(|n| n.rest().is_none()).count();
+    let mut said = format!(
+        "{} ({known} in the vault already) from {}: {going} go whole, {} keep something, {} not touched",
+        count(entries, "entry", "entries"),
+        count(changing.len(), "note", "notes"),
+        changing.len() - going,
+        all.len() - changing.len(),
+    );
+    said += &format!(
+        "\nRecently Deleted: {} to save and erase, {shut} locked with another password",
+        binned.len()
+    );
+    if dry {
+        return Ok(said + "\nNothing was changed.");
+    }
+    vault.add_all(GROUP, &drafts, backups)?;
+    let report = settle(&all, dir, entries);
+    let erased = binned.iter().filter(|n| n.erase(dir).is_ok()).count();
+    said += &format!(
+        "\nDone: {} deleted, {} shortened, {} left because they changed meanwhile; {erased} erased from Recently Deleted",
+        report.deleted,
+        report.shortened,
+        report.skipped.len(),
+    );
+    Ok(said)
 }
 
 impl Bring {
@@ -253,19 +362,7 @@ impl Bring {
                 return Ready::Moved(notes, Err(e));
             }
             me.replace(vault);
-            let mut report = Report {
-                entries,
-                deleted: 0,
-                shortened: 0,
-                skipped: Vec::new(),
-            };
-            for n in notes.iter().filter(|n| n.ticked() > 0) {
-                match (n.settle(&dir), n.rest()) {
-                    (Ok(()), None) => report.deleted += 1,
-                    (Ok(()), Some(_)) => report.shortened += 1,
-                    (Err(e), _) => report.skipped.push((n.title.clone(), e)),
-                }
-            }
+            let report = settle(&notes, &dir, entries);
             Ready::Moved(notes, Ok(report))
         });
     }
@@ -741,6 +838,76 @@ mod tests {
         assert_eq!(drafts(note).len(), 2);
         assert_eq!(drafts(note)[0].title, "Mi DNI");
         assert!(originals(&open).notes.contains(md.trim()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn moves_it_all_without_a_window() {
+        let dir = std::env::temp_dir().join(format!("agentum-move-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (kept, bin) = (dir.join("notes"), dir.join("notes").join(notes::BIN));
+        std::fs::create_dir_all(&bin).unwrap();
+        let locked = include_str!("../tests/locked-note.md");
+        let old = "Vieja\n\nclave: only-here-1\n";
+        let files = [
+            (kept.join("a.md"), locked),
+            (
+                kept.join("b.md"),
+                "Casa\n\nWifi pass: Luna22\n\n\n\npintar\n",
+            ),
+            (kept.join("c.md"), "Compras\n\npan\n"),
+            (bin.join("a (2).md"), old),
+            (bin.join("d.md"), locked),
+        ];
+        files
+            .iter()
+            .for_each(|(p, s)| std::fs::write(p, s).unwrap());
+        let same = || {
+            files
+                .iter()
+                .all(|(p, s)| std::fs::read_to_string(p).unwrap() == *s)
+        };
+
+        let path = crate::vault::tests::fixture(&dir, "pw");
+        let key = Key {
+            password: Zeroizing::new("pw".into()),
+            keyfile: None,
+        };
+        let backups = dir.join("backups");
+        let mut v = Vault::open(path.clone(), key.clone()).unwrap();
+        let mut run = |password, dry| move_all(&mut v, &backups, &kept, password, dry);
+        assert!(
+            run("nope", false)
+                .unwrap_err()
+                .contains("nothing was changed")
+        );
+        let said = run("luna ñandú", true).unwrap();
+        assert!(said.starts_with("2 entries (0 in the vault already) from 2 notes: 1 go whole, 1 keep something, 1 not touched"), "{said}");
+        assert!(same() && !backups.exists());
+
+        let said = run("luna ñandú", false).unwrap();
+        assert!(said.ends_with("Done: 1 deleted, 1 shortened, 0 left because they changed meanwhile; 2 erased from Recently Deleted"), "{said}");
+        for secret in ["Luna22", "only-here-1", "ana@x.com", "a*b_c"] {
+            assert!(!said.contains(secret), "it says only how much: {said}");
+        }
+        assert!(!files[0].0.exists() && std::fs::read_dir(&bin).unwrap().next().is_none());
+        assert_eq!(
+            std::fs::read_to_string(&files[1].0).unwrap(),
+            "Casa\n\npintar\n"
+        );
+        assert_eq!(std::fs::read_to_string(&files[2].0).unwrap(), files[2].1);
+        let again = Vault::open(path, key).unwrap();
+        let entry = |t: &str| again.items.iter().find(|i| i.title == t).unwrap();
+        assert_eq!(
+            again.password(entry("Netflix").id).unwrap().as_str(),
+            "a*b_c<d>&e"
+        );
+        assert!(
+            entry("Recently deleted notes")
+                .notes
+                .contains("only-here-1")
+        );
+        assert!(entry("Notes before the move").notes.contains("Luna22"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

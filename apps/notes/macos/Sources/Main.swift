@@ -10,6 +10,7 @@ import Carbon
 import CryptoKit
 import Security
 import LocalAuthentication
+import SystemConfiguration
 
 // MARK: - Paths
 
@@ -636,7 +637,10 @@ enum CommandDispatch {
             disableAutostart()
             return true
         case "hub":
-            return ["enabled": device.hub != nil, "origin": device.hub?.origin.absoluteString ?? ""]
+            // `machine`: the hub keeps a look for each computer. The Mac's own name, not its host
+            // name, which follows the network it's on.
+            let machine = SCDynamicStoreCopyLocalHostName(nil) as String? ?? ""
+            return ["enabled": device.hub != nil, "origin": device.hub?.origin.absoluteString ?? "", "machine": machine, "os": "mac"]
         case "syncLoad":
             if let saved = readJSON(syncFile) { return saved }
             return NSNull()
