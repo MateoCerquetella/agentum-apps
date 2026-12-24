@@ -114,7 +114,7 @@ change anything, write `~/.config/agentum-passwords/config.json` (Mac:
 ```
 
 Every key is optional. `theme` is one of Agentum's looks (`glance`, `studio`, `lavender`, `ember`,
-`forest` or `notes`), `mode` is `system`, `light` or `dark`, and `font` is `geist`, `inter`, `system`,
+`forest`, `notes` or `paper`), `mode` is `system`, `light` or `dark`, and `font` is `geist`, `inter`, `system`,
 `jetbrains` or `geist-mono` instead of the look's own; all three follow this computer's look when unset.
 `hotkey` is the Mac's shortcut. Backups and the recently used list are in
 `~/.local/state/agentum-passwords` (Mac: the settings folder).
