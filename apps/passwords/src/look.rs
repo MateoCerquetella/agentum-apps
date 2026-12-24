@@ -397,7 +397,9 @@ mod tests {
             .map(String::as_str)
             .filter(|k| *k != "_")
             .collect();
-        for id in ["glance", "studio", "lavender", "ember", "forest", "notes"] {
+        for id in [
+            "glance", "studio", "lavender", "ember", "forest", "notes", "paper",
+        ] {
             assert!(ids.contains(&id), "{id}");
         }
         for id in ids {
@@ -419,6 +421,7 @@ mod tests {
         assert_eq!(name("forest", ""), "JetBrains Mono");
         assert_eq!(name("ember", ""), "Geist");
         assert_eq!(name("notes", ""), "Inter");
+        assert_eq!(name("paper", ""), "Inter");
         assert_eq!(name("forest", "nope"), "JetBrains Mono");
         for (id, file) in [
             ("geist", "Geist"),
